@@ -66,6 +66,9 @@ public final class FunctionPackInstaller {
 
     private static int detectPackFormat() {
         String ver = Bukkit.getMinecraftVersion();
+        // Data pack formats verified against each server jar's version.json.
+        if (ver.startsWith("26.4")) return 129;
+        if (ver.startsWith("26.3")) return 121;
         if (ver.startsWith("26.2")) return 107;
         if (ver.startsWith("26.1") || ver.startsWith("26.")) return 101;
         if (ver.startsWith("1.21.11") || ver.startsWith("1.21.10") || ver.startsWith("1.21.9")) return 88;

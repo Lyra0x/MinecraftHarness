@@ -72,6 +72,9 @@ public final class BuildPacer {
     private int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
     private int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
     private String activeLabel = "AI Structure";
+    private String buildRegionWorld;
+    private BuildRegion buildRegion;
+    private int regionDiscardedTotal = 0;
     private Consumer<JsonObject> onBuildCompleteCallback;
 
     public BuildPacer(
@@ -102,6 +105,33 @@ public final class BuildPacer {
         }
     }
 
+    /**
+     * Restricts subsequent blocks to an inclusive region. Placements outside it are discarded
+     * (never snapshotted, queued, or written). Pass null to clear.
+     */
+    public void setBuildRegion(String worldName, BuildRegion region) {
+        this.buildRegionWorld = worldName;
+        this.buildRegion = region;
+        this.regionDiscardedTotal = 0;
+    }
+
+    public void clearBuildRegion() {
+        this.buildRegionWorld = null;
+        this.buildRegion = null;
+    }
+
+    public BuildRegion getBuildRegion() {
+        return buildRegion;
+    }
+
+    public String getBuildRegionWorld() {
+        return buildRegionWorld;
+    }
+
+    public int getRegionDiscardedTotal() {
+        return regionDiscardedTotal;
+    }
+
     public JsonObject enqueueBatch(JsonObject batchReq, String playerName) {
         BuildAnchor anchor = contextProvider.resolveAnchor(batchReq, playerName);
         if (batchReq.has("label") && batchReq.get("label").isJsonPrimitive()) {
@@ -111,6 +141,25 @@ public final class BuildPacer {
 
         ExpandResult expanded = expander.expand(batchReq, anchor);
         List<BlockPlacement> placements = expanded.placements();
+        int discardedOutOfRegion = 0;
+        if (buildRegion != null) {
+            List<BlockPlacement> clipped = new ArrayList<>(placements.size());
+            for (BlockPlacement bp : placements) {
+                if (!buildRegion.contains(bp.x(), bp.y(), bp.z())) {
+                    discardedOutOfRegion++;
+                } else if (buildRegionWorld != null && !buildRegionWorld.equals(bp.world().getName())) {
+                    discardedOutOfRegion++;
+                } else {
+                    clipped.add(bp);
+                }
+            }
+            placements = clipped;
+        }
+        if (discardedOutOfRegion > 0) {
+            regionDiscardedTotal += discardedOutOfRegion;
+            Bukkit.getLogger().info("[MinecraftHarness] buildat: discarded " + discardedOutOfRegion
+                + " block(s) outside " + buildRegion.describe() + " (total " + regionDiscardedTotal + ")");
+        }
 
         long now = System.currentTimeMillis();
         boolean isStreamed = batchReq.has("streamed") && batchReq.get("streamed").isJsonPrimitive()
@@ -185,6 +234,11 @@ public final class BuildPacer {
         resp.addProperty("totalQueued", totalEnqueued);
         resp.addProperty("targetTicks", Math.round(targetTicks));
         resp.addProperty("anchorOrigin", anchor.originX() + "," + anchor.originY() + "," + anchor.originZ());
+        if (buildRegion != null) {
+            resp.addProperty("buildRegion", buildRegion.describe());
+            resp.addProperty("discardedOutOfRegion", discardedOutOfRegion);
+            resp.addProperty("discardedOutOfRegionTotal", regionDiscardedTotal);
+        }
         if (!expanded.warnings().isEmpty()) {
             var warnArr = new com.google.gson.JsonArray();
             for (String w : expanded.warnings()) warnArr.add(w);
@@ -227,6 +281,7 @@ public final class BuildPacer {
         vfx.cleanupAll();
         snapshotManager.closeActiveSession();
         contextProvider.clearActiveAnchor();
+        clearBuildRegion();
     }
 
     public boolean isActive() {
@@ -528,13 +583,23 @@ public final class BuildPacer {
         snapshotManager.closeActiveSession();
         buildAnchor = null;
 
+        if (buildRegion != null && regionDiscardedTotal > 0) {
+            Bukkit.getLogger().warning("[MinecraftHarness] buildat: " + regionDiscardedTotal
+                + " block(s) were discarded because they fell outside " + buildRegion.describe());
+        }
+
         if (onBuildCompleteCallback != null) {
             JsonObject summary = new JsonObject();
             summary.addProperty("label", activeLabel);
             summary.addProperty("placed", totalPlaced);
             summary.addProperty("durationMs", System.currentTimeMillis() - buildStartMs);
+            if (buildRegion != null) {
+                summary.addProperty("buildRegion", buildRegion.describe());
+                summary.addProperty("discardedOutOfRegion", regionDiscardedTotal);
+            }
             onBuildCompleteCallback.accept(summary);
         }
+        clearBuildRegion();
     }
 
     private void resetBounds() {

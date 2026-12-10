@@ -45,7 +45,7 @@ Type one line in chat (`!<prompt>`) and watch AI design original builds, interio
 ### Prerequisites
 - **Java 21+** (Java 25+ if running PaperMC 26.x)
 - **Node.js 20+** (for the Bridge)
-- **Minecraft Java Edition 1.21.x / 26.x** (tested on PaperMC 1.21.4; compatible with Paper/Purpur **1.21.0–1.21.x & 26.x**, vanilla client or Fabric + Iris Shaders)
+- **Minecraft Java Edition 1.21.x / 26.x** (tested on PaperMC 1.21.4 and on PaperMC 26.3 build 273 with Java 25 — plugin load, Brigadier validation, world-coordinate building, datapack format detection, and undo were verified; older 1.21.x is tested on 1.21.4)
 - An API key for Cerebras, OpenCode Go, OpenRouter, OpenDesign Go, Command Code, or any OpenAI Chat Completions-compatible model with tool calling
 
 > **Standalone Single-JAR Mode (No Node.js Required)**: You can download `MinecraftHarness-*.jar` directly from [GitHub Releases](https://github.com/ykundesu/MinecraftHarness/releases), drop it into your PaperMC / Purpur `plugins/` folder, start the server, and run `/mh key <cerebras|opencode-go|openrouter|opendesign|commandcode> <YOUR_API_KEY>` (or edit `plugins/MinecraftHarness/config.yml`). When no external Bridge is connected, the plugin's built-in Java AI agent handles prompts automatically! If you also run the Node.js Bridge (`.\restart-all.ps1`), the plugin automatically switches to OpenClaw Gateway + Live Telemetry Dashboard mode.
@@ -150,6 +150,7 @@ Put `MY_PROVIDER_API_KEY=...` in `.env` and select it with `.\set-provider.ps1 m
 - `!new` / `/mh session list|use <name>` — Reset or switch conversation sessions for your player
 - `/mh undo` / `/mh reset` — Restore terrain & remove spawned entities cleanly
 - `/mh shift <du>` / `/mh shift <dr> <du> <df>` — Shift the most recent structure by an offset (e.g. `/mh shift -3` lowers it by 3 blocks)
+- `/mh buildat <x> <y> <z> <w> <h> <d> <prompt...>` — Build at an exact world region: `(x,y,z)` is the minimum corner and `w/h/d` are positive sizes along `+X/+Y/+Z` (inclusive: `x..x+w-1`, `y..y+h-1`, `z..z+d-1`). The plugin enforces the bounds and discards out-of-region blocks (count is logged). Sides ≤ 256, volume ≤ 1,000,000. Commands, command blocks, and datapacks are disabled while the region is active. buildat builds are undoable, shiftable, and appear in recent structures.
 - `/mh film on|off` — Clean recording mode (hides BossBar/ActionBar HUD, chat echoes, and command feedback)
 - `/mh cam orbit [radius] [height] [speed]` | `/mh cam dolly` | `/mh cam off` — Smooth cinematic camera rig
 - `/mh hud on|off` | `/mh hud reasoning on|off` — Toggle in-game AI Telemetry BossBar & live reasoning ActionBar
@@ -173,7 +174,7 @@ Put `MY_PROVIDER_API_KEY=...` in `.env` and select it with `.\set-provider.ps1 m
 **MinecraftHarness** は、マイクラ Java 版 **1.21.x / 26.x**（MOD不要・シェーダー対応）のチャット欄に `!作りたいもの` と打つだけで、視線の先にAIがオリジナル建築・内装・コマンドブロック製ミニゲームをリアルタイム生成してくれる PaperMC プラグイン＋Node.js ブリッジです。
 
 ### 必要環境
-- **Java 21 以上**（Paper 26.x で動かす場合は **Java 25 以上**） / **Node.js 20 以上** / **Minecraft Java 1.21.x または 26.x**
+- **Java 21 以上**（Paper 26.x で動かす場合は **Java 25 以上**） / **Node.js 20 以上** / **Minecraft Java 1.21.x または 26.x**（26.3 は PaperMC 26.3 build 273 + Java 25 で、プラグイン読込・Brigadier 検証・world 座標建築・データパック形式判定・undo を確認済み）
 - Cerebras・OpenCode Go・OpenRouter・OpenDesign Go などの OpenAI 互換 API キー（OpenClaw モード標準／OpenClaw 未導入環境では `.\restart-all.ps1 -Direct` で自動スタンドアロン起動）
 
 ### JAR 単体で動かす場合（Node.js 不要・Mac / Linux / レンタルサーバー対応）
@@ -209,6 +210,7 @@ Put `MY_PROVIDER_API_KEY=...` in `.env` and select it with `.\set-provider.ps1 m
   - `/mh model` — チャット上のクリックメニューで AI モデルを即切替（`/mh model openrouter/<任意のモデルID>` や `/mh model opencode-go/<モデルID>` も可）
   - `/mh undo` — 直前の建築・エンティティをきれいに元に戻す
   - `/mh shift -3` — 直前の建築を丸ごと下へ 3 ブロック移動（`/mh shift <右> <上> <前>`）
+  - `/mh buildat <x> <y> <z> <w> <h> <d> <指示...>` — 範囲を座標で固定して建築。`(x,y,z)` が最小コーナー、`w/h/d` は `+X/+Y/+Z` 方向の正のサイズ（両端含む: `x..x+w-1`, `y..y+h-1`, `z..z+d-1`）。範囲外ブロックはプラグインが破棄し、件数をログに残します。各辺 256・体積 1,000,000 ブロックまで。実行中はコマンド／コマンドブロック／データパックを無効化。undo・shift・直近構造の対象になります
   - `!new` — 会話履歴をリセットして新しい話題に切り替える
   - `/mh reasoning <off|low|medium|high>` — AI の思考量（`reasoning_effort`）を変更
   - `/mh film on` / `/mh cam orbit` — 録画向けの HUD 非表示・自動周回カメラ

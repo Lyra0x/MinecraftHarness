@@ -5,6 +5,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.minecraftharness.agent.StandaloneAgent;
 import dev.minecraftharness.build.BuildPacer;
+import dev.minecraftharness.build.BuildRegion;
 import dev.minecraftharness.build.PrimitiveExpander;
 import dev.minecraftharness.build.TerrainSnapshotManager;
 import dev.minecraftharness.build.TerrainSnapshotManager.RestoreSummary;
@@ -213,6 +214,10 @@ public final class MinecraftHarnessPlugin extends JavaPlugin implements Listener
     }
 
     private void dispatchPrompt(Player player, String prompt) {
+        dispatchPrompt(player, prompt, null);
+    }
+
+    private void dispatchPrompt(Player player, String prompt, BuildRegion region) {
         boolean bridgeUp = isBridgeConnected();
         if (!bridgeUp && (standaloneAgent == null || !standaloneAgent.isEnabled())) {
             player.sendMessage(Component.text("Bridge is not connected on ws://127.0.0.1:25580 and standalone mode is disabled.", NamedTextColor.RED));
@@ -221,25 +226,73 @@ public final class MinecraftHarnessPlugin extends JavaPlugin implements Listener
 
         BuildAnchor anchor = contextProvider.captureAnchor(player.getName());
         String runtimeLbl = activeRuntimeLabel();
+        String effectivePrompt = prompt;
+
+        if (region != null) {
+            // Anchor at the requested min corner, keeping the player's facing for local basis.
+            anchor = new BuildAnchor(
+                anchor.worldName(),
+                region.minX(), region.minY(), region.minZ(),
+                anchor.cardinal(),
+                anchor.playerX(), anchor.playerY(), anchor.playerZ(),
+                anchor.yaw(), anchor.pitch()
+            );
+            contextProvider.setActiveAnchor(anchor);
+            commandWirer.resetCoreSlots();
+            buildPacer.setBuildRegion(anchor.worldName(), region);
+            effectivePrompt = prompt + "\n\n" + buildatInstructions(region, anchor.worldName());
+        } else {
+            buildPacer.clearBuildRegion();
+        }
 
         if (cameraRig.isFilmMode()) {
             player.sendActionBar(Component.text("⚡ " + prompt, NamedTextColor.AQUA));
         } else {
             player.sendMessage(Component.text("⚡ " + runtimeLbl + " (" + reasoningMode + "): ", NamedTextColor.AQUA)
                 .append(Component.text(prompt, NamedTextColor.WHITE)));
+            if (region != null) {
+                player.sendMessage(Component.text("▣ buildat region: " + region.describe()
+                    + " — out-of-region blocks will be discarded", NamedTextColor.GOLD));
+            }
         }
 
         if (bridgeUp) {
             JsonObject payload = new JsonObject();
             payload.addProperty("playerName", player.getName());
-            payload.addProperty("prompt", prompt);
+            payload.addProperty("prompt", effectivePrompt);
             payload.addProperty("filmMode", cameraRig.isFilmMode());
             payload.addProperty("reasoning", reasoningMode);
             payload.add("promptAnchor", new Gson().toJsonTree(anchor));
+            if (region != null) {
+                JsonObject reg = new JsonObject();
+                reg.addProperty("world", anchor.worldName());
+                reg.addProperty("minX", region.minX());
+                reg.addProperty("minY", region.minY());
+                reg.addProperty("minZ", region.minZ());
+                reg.addProperty("sizeX", region.sizeX());
+                reg.addProperty("sizeY", region.sizeY());
+                reg.addProperty("sizeZ", region.sizeZ());
+                payload.add("buildRegion", reg);
+            }
             wsServer.broadcastEvent("player_prompt", payload);
         } else {
-            standaloneAgent.enqueuePrompt(player.getName(), prompt, cameraRig.isFilmMode(), reasoningMode, anchor);
+            standaloneAgent.enqueuePrompt(player.getName(), effectivePrompt, cameraRig.isFilmMode(), reasoningMode, anchor);
         }
+    }
+
+    private static String buildatInstructions(BuildRegion region, String worldName) {
+        return "[BUILDAT — PLUGIN-ENFORCED BUILD REGION]\n"
+            + "The player fixed an exact build volume in world \"" + worldName + "\".\n"
+            + "- Region (inclusive): " + region.describe() + "\n"
+            + "- min corner: (" + region.minX() + ", " + region.minY() + ", " + region.minZ() + ")\n"
+            + "- max corner: (" + region.maxX() + ", " + region.maxY() + ", " + region.maxZ() + ")\n"
+            + "- width w=" + region.sizeX() + " along +X, height h=" + region.sizeY() + " along +Y, depth d=" + region.sizeZ() + " along +Z.\n"
+            + "Rules for this turn:\n"
+            + "1. Use mc_build_batch with coordMode=\"world\" and ABSOLUTE world coordinates for every op.\n"
+            + "2. Every placed block must be inside the inclusive region above. The plugin silently discards any block outside it (and counts it).\n"
+            + "3. Do NOT use mc_exec_commands, mc_place_command_chain, mc_function_pack, commands, command blocks, or datapacks — they are disabled during buildat.\n"
+            + "4. Do not clear, move, or copy blocks from outside the region into it; source reads outside the region are not allowed by this rule.\n"
+            + "5. Build the requested structure filling the region sensibly; finish with finish=true and a short reply.";
     }
 
     private void setReasoningMode(String level) {
@@ -296,6 +349,7 @@ public final class MinecraftHarnessPlugin extends JavaPlugin implements Listener
             }
             case "build_batch" -> handleBuildBatch(params, playerName);
             case "function_pack" -> {
+                if (buildPacer.getBuildRegion() != null) yield buildatCommandBlocked("function_pack");
                 try {
                     yield FunctionPackInstaller.apply(params, contextProvider.resolveAnchor(params, playerName), commandWirer);
                 } catch (java.io.IOException | IllegalArgumentException ex) {
@@ -305,8 +359,12 @@ public final class MinecraftHarnessPlugin extends JavaPlugin implements Listener
                     yield error;
                 }
             }
-            case "place_command_chain" -> commandWirer.placeCommandChain(params, playerName);
-            case "exec_commands" -> commandWirer.execCommands(params, playerName);
+            case "place_command_chain" -> buildPacer.getBuildRegion() != null
+                ? buildatCommandBlocked("place_command_chain")
+                : commandWirer.placeCommandChain(params, playerName);
+            case "exec_commands" -> buildPacer.getBuildRegion() != null
+                ? buildatCommandBlocked("exec_commands")
+                : commandWirer.execCommands(params, playerName);
             case "inspect_world" -> inspectWorld(params, playerName);
             case "fx" -> handleFxAction(params, playerName);
             case "finish_build" -> {
@@ -407,7 +465,9 @@ public final class MinecraftHarnessPlugin extends JavaPlugin implements Listener
     private JsonObject handleBuildBatch(JsonObject params, String playerName) {
         JsonObject resp = buildPacer.enqueueBatch(params, playerName);
         if (params.has("commands") && params.get("commands").isJsonArray() && !params.getAsJsonArray("commands").isEmpty()) {
-            JsonObject cmdRes = commandWirer.execCommands(params, playerName);
+            JsonObject cmdRes = buildPacer.getBuildRegion() != null
+                ? buildatCommandBlocked("commands inside mc_build_batch")
+                : commandWirer.execCommands(params, playerName);
             resp.add("commandResults", cmdRes);
             if (cmdRes.has("ok") && !cmdRes.get("ok").getAsBoolean()) {
                 resp.addProperty("commandsOk", false);
@@ -426,6 +486,14 @@ public final class MinecraftHarnessPlugin extends JavaPlugin implements Listener
             resp.addProperty("finished", false);
         }
         return resp;
+    }
+
+    private JsonObject buildatCommandBlocked(String channel) {
+        JsonObject err = new JsonObject();
+        err.addProperty("ok", false);
+        err.addProperty("error", "buildat is active: " + channel
+            + " is disabled so nothing can write outside " + buildPacer.getBuildRegion().describe());
+        return err;
     }
 
     private JsonObject inspectWorld(JsonObject params, String playerName) {
@@ -879,6 +947,38 @@ public final class MinecraftHarnessPlugin extends JavaPlugin implements Listener
                 buildPacer.setSpeedMode(sp);
                 sender.sendMessage("§bBuild speed mode set to: §f" + sp);
             }
+            case "buildat" -> {
+                if (!(sender instanceof Player p)) {
+                    sender.sendMessage("Only players can run /mh buildat.");
+                    return true;
+                }
+                if (args.length < 8) {
+                    sender.sendMessage("§bUsage: §f/mh buildat <x> <y> <z> <w> <h> <d> <prompt...>");
+                    sender.sendMessage("§7(x,y,z) = minimum corner. w/h/d = positive sizes along +X/+Y/+Z; the region is inclusive.");
+                    sender.sendMessage("§7Limits: each side <= " + BuildRegion.MAX_SIDE + ", volume <= " + BuildRegion.MAX_VOLUME + " blocks.");
+                    return true;
+                }
+                BuildRegion region;
+                try {
+                    region = BuildRegion.parse(args[1], args[2], args[3], args[4], args[5], args[6]);
+                } catch (IllegalArgumentException ex) {
+                    sender.sendMessage("§cInvalid buildat region: " + ex.getMessage());
+                    sender.sendMessage("§bUsage: §f/mh buildat <x> <y> <z> <w> <h> <d> <prompt...>");
+                    return true;
+                }
+                World world = p.getWorld();
+                if (region.maxY() < world.getMinHeight() || region.minY() >= world.getMaxHeight()) {
+                    sender.sendMessage("§cRegion is outside this world's height range ("
+                        + world.getMinHeight() + ".." + (world.getMaxHeight() - 1) + ").");
+                    return true;
+                }
+                String buildatPrompt = String.join(" ", java.util.Arrays.copyOfRange(args, 7, args.length)).trim();
+                if (buildatPrompt.isEmpty()) {
+                    sender.sendMessage("§bUsage: §f/mh buildat <x> <y> <z> <w> <h> <d> <prompt...>");
+                    return true;
+                }
+                dispatchPrompt(p, buildatPrompt, region);
+            }
             case "shift" -> {
                 if (args.length < 2) {
                     sender.sendMessage("§bUsage: §f/mh shift <du> §7or §f/mh shift <dr> <du> <df>");
@@ -940,7 +1040,7 @@ public final class MinecraftHarnessPlugin extends JavaPlugin implements Listener
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (args.length == 1) {
-            return List.of("model", "key", "undo", "reset", "shift", "film", "hud", "cam", "fx", "speed", "reasoning", "effort", "session", "history", "new", "stop", "status");
+            return List.of("model", "key", "undo", "reset", "shift", "buildat", "film", "hud", "cam", "fx", "speed", "reasoning", "effort", "session", "history", "new", "stop", "status");
         }
         if (args.length == 2) {
             return switch (args[0].toLowerCase(Locale.ROOT)) {
