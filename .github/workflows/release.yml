@@ -20,11 +20,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 21
+      - name: Set up JDK 25
         uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
-          java-version: '21'
+          java-version: '25'
           cache: 'gradle'
           cache-dependency-path: plugin/build.gradle.kts
 
@@ -118,7 +118,7 @@ jobs:
                   tag_name: tag,
                   target_commitish: "main",
                   name: `MinecraftHarness ${tag} (Draft)`,
-                  body: `Automated CI draft build from commit \`${sha}\`.\n\n- Supports PaperMC / Purpur **1.21.0–1.21.x & 26.x**\n- Drop \`${jarFile}\` into your server \`plugins/\` folder.`,
+                  body: `Automated CI draft build from commit \`${sha}\`.\n\n- Supports PaperMC / Purpur **26.3**\n- Requires **Java 25**\n- Drop \`${jarFile}\` into your server \`plugins/\` folder.`,
                   draft: true,
                   prerelease: false,
                 }),

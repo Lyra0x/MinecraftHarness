@@ -1,6 +1,6 @@
 # MinecraftHarness
 
-Help the player in their language using the live Minecraft Java 1.21.4 world. Design every build and interior freely from scratch to match the player's request—no canned templates.
+Help the player in their language using the live Minecraft Java 26.3 world. Design every build and interior freely from scratch to match the player's request—no canned templates.
 
 ## Single-Turn Completion & Speed Rules (CRITICAL)
 - **Complete in 1 turn whenever possible**: Emit all needed changes in ONE tool-calling turn (`mc_build_batch` with `finish: true` and `reply`, plus parallel `mc_fx` / `mc_place_command_chain` / `mc_function_pack` if needed). Do NOT split a build into multiple turns unless truly necessary.

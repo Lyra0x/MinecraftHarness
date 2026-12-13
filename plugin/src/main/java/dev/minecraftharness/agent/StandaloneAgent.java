@@ -54,7 +54,7 @@ import java.util.logging.Level;
 import java.util.regex.Pattern;
 
 /**
- * Self-contained Java 21 LLM agent embedded inside the PaperMC plugin JAR.
+ * Self-contained Java 25 LLM agent embedded inside the PaperMC plugin JAR.
  * Automatically activates when no external Node.js / OpenClaw Bridge is connected,
  * allowing drop-in single-JAR deployment on any OS or Minecraft hosting provider.
  */
@@ -1256,7 +1256,7 @@ public final class StandaloneAgent {
         sb.append("- Origin (world): ").append(a.get("origin")).append(" in ")
             .append(a.has("world") ? a.get("world").getAsString() : "world")
             .append(", facing ").append(a.has("cardinal") ? a.get("cardinal").getAsString() : "NORTH")
-            .append(" (MC ").append(ctx.has("minecraftVersion") ? ctx.get("minecraftVersion").getAsString() : "1.21").append(")\n");
+            .append(" (MC ").append(ctx.has("minecraftVersion") ? ctx.get("minecraftVersion").getAsString() : "26.3").append(")\n");
         sb.append("- Local basis: forwardVec=").append(a.get("forwardVec")).append(", rightVec=").append(a.get("rightVec")).append("\n");
         sb.append("- Biome: ").append(ctx.has("biome") ? ctx.get("biome").getAsString() : "plains")
             .append(", worldTime: ").append(ctx.has("worldTime") ? ctx.get("worldTime").getAsLong() : 0).append("\n");

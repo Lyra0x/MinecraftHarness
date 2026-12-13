@@ -1,7 +1,7 @@
 name: MinecraftHarness
-version: 0.1.2
+version: 0.2.0
 main: dev.minecraftharness.MinecraftHarnessPlugin
-api-version: '1.21'
+api-version: '26.3'
 description: Real-time AI Minecraft building, VFX/SFX, and playable minigame harness powered by OpenClaw and Cerebras
 libraries:
   - org.java-websocket:Java-WebSocket:1.5.7

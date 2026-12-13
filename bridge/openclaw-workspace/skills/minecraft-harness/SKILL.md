@@ -37,7 +37,7 @@ Plugin auto-fixers (always active):
 
 ## Other Tools (all support optional `anchorId`)
 - `mc_fx`: `effect`: `finish`, `shockwave`, `firework`, `title`, `time_night`, `time_sunset`, `time_day`, `lightning`, `illumination` (with `preset: "sparkle"|"firefly"|"magic"|"aurora"`, `from`, `to`), `clear_illumination`.
-- `mc_exec_commands`: One-off 1.21.4 commands (`{{REL r u f}}` supported) + optional `observe:{ at, afterMs }`.
+- `mc_exec_commands`: One-off 26.3 commands (`{{REL r u f}}` supported) + optional `observe:{ at, afterMs }`.
 - `mc_place_command_chain`: Persistent command block chain (`mode`, `placement`, `commands`, `trigger`).
 - `mc_function_pack`: Persistent datapack (`id`, `action:"deploy"|"remove"`, `functions:{ tick:[...], load:[...] }`).
 - `mc_inspect_world`: Scan blocks/entities (`from`, `to`, `view:"front"|"side"|"top"`, `sampleCoords`).

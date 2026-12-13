@@ -3,7 +3,7 @@ $root = Split-Path -Parent $PSScriptRoot
 . "$root\env.ps1"
 
 $serverDir = $PSScriptRoot
-$paperJar = Join-Path $serverDir "paper-1.21.4-232.jar"
+$paperJar = Join-Path $serverDir "paper-26.3-273.jar"
 if (-not (Test-Path $paperJar)) {
     & "$PSScriptRoot\setup-server.ps1"
 }

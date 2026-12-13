@@ -79,7 +79,7 @@ const TOOL_SPECS = {
       commands: z
         .array(z.string())
         .optional()
-        .describe("Optional 1.21.4 commands to validate & run immediately with this batch ({{REL r u f}} supported)."),
+        .describe("Optional 26.3 commands to validate & run immediately with this batch ({{REL r u f}} supported)."),
       finish: z
         .boolean()
         .optional()
@@ -105,7 +105,7 @@ const TOOL_SPECS = {
   },
   mc_place_command_chain: {
     description:
-      "Place and wire an Impulse/Repeating/Chain 1.21.4 command block chain with Brigadier validation, {{REL r u f}} macros, Always Active auto:1b, optional Command Core, and optional trigger.",
+      "Place and wire an Impulse/Repeating/Chain 26.3 command block chain with Brigadier validation, {{REL r u f}} macros, Always Active auto:1b, optional Command Core, and optional trigger.",
     shape: {
       anchorId: anchorIdSchema,
       label: z.string().optional().describe("Label displayed above the Command Core."),
@@ -115,7 +115,7 @@ const TOOL_SPECS = {
       at: vec3Schema.optional().describe("Optional [right, up, forward] coordinate when placement='at'."),
       commands: z
         .array(z.union([z.string(), z.object({ cmd: z.string(), conditional: z.boolean().optional() })]))
-        .describe("Ordered 1.21.4 commands (no leading slash; supports {{REL r u f}})."),
+        .describe("Ordered 26.3 commands (no leading slash; supports {{REL r u f}})."),
       trigger: z
         .object({
           type: z.enum(["button", "pressure_plate", "lever", "none"]),
@@ -128,10 +128,10 @@ const TOOL_SPECS = {
   },
   mc_exec_commands: {
     description:
-      "Execute one-off Minecraft 1.21.4 server commands immediately (scoreboard, gamerules, summon, give, time, title) with {{REL r u f}} macro expansion and Brigadier validation.",
+      "Execute one-off Minecraft 26.3 server commands immediately (scoreboard, gamerules, summon, give, time, title) with {{REL r u f}} macro expansion and Brigadier validation.",
     shape: {
       anchorId: anchorIdSchema,
-      commands: z.array(z.string()).describe("Minecraft 1.21.4 commands to validate and run immediately as console."),
+      commands: z.array(z.string()).describe("Minecraft 26.3 commands to validate and run immediately as console."),
       observe: z
         .object({
           at: vec3Schema.describe("Local [right, up, forward] to sample immediately after these commands."),

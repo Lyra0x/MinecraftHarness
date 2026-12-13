@@ -7,6 +7,7 @@ import dev.minecraftharness.build.TerrainSnapshotManager;
 import dev.minecraftharness.context.SpatialContextProvider;
 import dev.minecraftharness.context.SpatialContextProvider.BuildAnchor;
 import dev.minecraftharness.fx.VfxEngine;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Color;
 import org.bukkit.Location;
@@ -33,7 +34,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Places auto-wired Minecraft 1.21.4 Impulse/Repeating/Chain command block chains,
+ * Places auto-wired Minecraft 26.3 Impulse/Repeating/Chain command block chains,
  * executes direct server commands, substitutes {{REL r u f}} anchor macros,
  * and validates every command with Mojang's live Brigadier CommandDispatcher.
  */
@@ -308,7 +309,7 @@ public final class CommandWirer {
             // Spawn floating 3D label above Command Core
             Location labelLoc = new Location(world, baseX + (steps.size() - 1) * 0.5 + 0.5, baseY + 2.35, baseZ + 0.5);
             TextDisplay td = world.spawn(labelLoc, TextDisplay.class, display -> {
-                display.setText((isRepeating ? "§b⚡ " : "§6▶ ") + label);
+                display.text(LegacyComponentSerializer.legacySection().deserialize((isRepeating ? "§b⚡ " : "§6▶ ") + label));
                 display.setBillboard(Display.Billboard.CENTER);
                 display.setSeeThrough(true);
                 display.setBackgroundColor(Color.fromARGB(160, 12, 16, 28));
@@ -429,7 +430,7 @@ public final class CommandWirer {
 
             String trigLabel = optString(trig, "label", "§e▶ " + label);
             TextDisplay trigTd = world.spawn(new Location(world, tx + 0.5, ty + 1.4, tz + 0.5), TextDisplay.class, display -> {
-                display.setText(trigLabel);
+                display.text(LegacyComponentSerializer.legacySection().deserialize(trigLabel));
                 display.setBillboard(Display.Billboard.CENTER);
                 display.setBackgroundColor(Color.fromARGB(150, 15, 20, 35));
             });

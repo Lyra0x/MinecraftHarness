@@ -3,11 +3,11 @@ $root = Split-Path -Parent $PSScriptRoot
 . "$root\env.ps1"
 
 $serverDir = $PSScriptRoot
-$paperJar = Join-Path $serverDir "paper-1.21.4-232.jar"
-$paperUrl = "https://fill-data.papermc.io/v1/objects/5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc/paper-1.21.4-232.jar"
+$paperJar = Join-Path $serverDir "paper-26.3-273.jar"
+$paperUrl = "https://fill-data.papermc.io/v1/objects/2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364/paper-26.3-273.jar"
 
 if (-not (Test-Path $paperJar)) {
-    Write-Host "Downloading PaperMC 1.21.4 build #232..."
+    Write-Host "Downloading PaperMC 26.3 build #273..."
     curl.exe -sSL -A "MinecraftHarness/1.0" $paperUrl -o $paperJar
 }
 

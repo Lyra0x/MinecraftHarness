@@ -3,7 +3,7 @@ plugins {
 }
 
 group = "dev.minecraftharness"
-version = "0.1.2"
+version = "0.2.0"
 
 repositories {
     mavenCentral()
@@ -11,7 +11,7 @@ repositories {
 }
 
 dependencies {
-    compileOnly("io.papermc.paper:paper-api:1.21.4-R0.1-SNAPSHOT")
+    compileOnly("io.papermc.paper:paper-api:26.3.build.273-stable")
     compileOnly("org.java-websocket:Java-WebSocket:1.5.7")
 
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
@@ -23,7 +23,7 @@ tasks.test {
 }
 
 tasks.withType<JavaCompile>().configureEach {
-    options.release.set(21)
+    options.release.set(25)
     options.encoding = "UTF-8"
 }
 

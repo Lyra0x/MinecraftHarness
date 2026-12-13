@@ -49,7 +49,7 @@ Write-Host "=== [1/4] Stopping running MinecraftHarness services ===" -Foregroun
 $paperPids = [System.Collections.Generic.HashSet[int]]::new()
 foreach ($id in (Get-PortOwnerPids @($mcPort, $wsPort))) { [void]$paperPids.Add($id) }
 Get-CimInstance Win32_Process -Filter "Name='java.exe'" -ErrorAction SilentlyContinue | ForEach-Object {
-    if ($_.CommandLine -and $_.CommandLine.IndexOf($root, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -and $_.CommandLine -match "paper-1\.21\.4") {
+    if ($_.CommandLine -and $_.CommandLine.IndexOf($root, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -and $_.CommandLine -match "paper-26\.3") {
         [void]$paperPids.Add([int]$_.ProcessId)
     }
 }
@@ -199,7 +199,7 @@ if ($useGateway) {
 $psExe = (Get-Command powershell.exe -ErrorAction SilentlyContinue).Source
 if (-not $psExe) { $psExe = "powershell" }
 
-# Window 1: PaperMC 1.21.4
+# Window 1: PaperMC 26.3
 $paperCmd = "`$Host.UI.RawUI.WindowTitle = 'MinecraftHarness - PaperMC (:25565)'; Set-Location '$root'; & '$root\server\start-server.ps1'"
 Start-Process -FilePath $psExe -WorkingDirectory $root -ArgumentList @("-NoExit", "-ExecutionPolicy", "Bypass", "-Command", $paperCmd) | Out-Null
 Write-Host "  -> Spawned Window 1: PaperMC Server (:25565 / WS :25580)" -ForegroundColor Green
@@ -249,7 +249,7 @@ while ($swReady.Elapsed.TotalSeconds -lt 150) {
     }
     if (-not $readyPaper -and (Test-LocalPortOpen $wsPort) -and (Test-LocalPortOpen $mcPort)) {
         $readyPaper = $true
-        Write-Host ("  [OK +{0:N1}s] PaperMC 1.21.4 ready     -> localhost:{1} (WS :{2})" -f $swReady.Elapsed.TotalSeconds, $mcPort, $wsPort) -ForegroundColor Green
+        Write-Host ("  [OK +{0:N1}s] PaperMC 26.3 ready     -> localhost:{1} (WS :{2})" -f $swReady.Elapsed.TotalSeconds, $mcPort, $wsPort) -ForegroundColor Green
     }
     if ($readyBridge -and $readyGw -and $readyWarm -and $readyPaper) {
         break

@@ -68,7 +68,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Optional 1.21.4 commands to validate & run immediately with this batch ({{REL r u f}} supported)."
+            "description": "Optional 26.3 commands to validate & run immediately with this batch ({{REL r u f}} supported)."
           },
           "finish": {
             "type": "boolean",
@@ -133,7 +133,7 @@
     "type": "function",
     "function": {
       "name": "mc_place_command_chain",
-      "description": "Place and wire an Impulse/Repeating/Chain 1.21.4 command block chain with Brigadier validation, {{REL r u f}} macros, Always Active auto:1b, optional Command Core, and optional trigger.",
+      "description": "Place and wire an Impulse/Repeating/Chain 26.3 command block chain with Brigadier validation, {{REL r u f}} macros, Always Active auto:1b, optional Command Core, and optional trigger.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -199,7 +199,7 @@
                 }
               ]
             },
-            "description": "Ordered 1.21.4 commands (no leading slash; supports {{REL r u f}})."
+            "description": "Ordered 26.3 commands (no leading slash; supports {{REL r u f}})."
           },
           "trigger": {
             "type": "object",
@@ -238,7 +238,7 @@
     "type": "function",
     "function": {
       "name": "mc_exec_commands",
-      "description": "Execute one-off Minecraft 1.21.4 server commands immediately (scoreboard, gamerules, summon, give, time, title) with {{REL r u f}} macro expansion and Brigadier validation.",
+      "description": "Execute one-off Minecraft 26.3 server commands immediately (scoreboard, gamerules, summon, give, time, title) with {{REL r u f}} macro expansion and Brigadier validation.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -251,7 +251,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Minecraft 1.21.4 commands to validate and run immediately as console."
+            "description": "Minecraft 26.3 commands to validate and run immediately as console."
           },
           "observe": {
             "type": "object",

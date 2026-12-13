@@ -52,7 +52,7 @@ public final class HarnessWebSocketServer extends WebSocketServer {
         hello.addProperty("event", "bridge_hello");
         JsonObject data = new JsonObject();
         data.addProperty("plugin", "MinecraftHarness");
-        data.addProperty("version", plugin.getDescription().getVersion());
+        data.addProperty("version", plugin.getPluginMeta().getVersion());
         hello.add("data", data);
         conn.send(GSON.toJson(hello));
     }

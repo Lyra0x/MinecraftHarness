@@ -65,19 +65,8 @@ public final class FunctionPackInstaller {
     }
 
     private static int detectPackFormat() {
-        String ver = Bukkit.getMinecraftVersion();
-        // Data pack formats verified against each server jar's version.json.
-        if (ver.startsWith("26.4")) return 129;
-        if (ver.startsWith("26.3")) return 121;
-        if (ver.startsWith("26.2")) return 107;
-        if (ver.startsWith("26.1") || ver.startsWith("26.")) return 101;
-        if (ver.startsWith("1.21.11") || ver.startsWith("1.21.10") || ver.startsWith("1.21.9")) return 88;
-        if (ver.startsWith("1.21.8") || ver.startsWith("1.21.7")) return 81;
-        if (ver.startsWith("1.21.6")) return 80;
-        if (ver.startsWith("1.21.5")) return 71;
-        if (ver.startsWith("1.21.4")) return 61;
-        if (ver.startsWith("1.21.3") || ver.startsWith("1.21.2")) return 57;
-        return 48; // 1.21.0 / 1.21.1 baseline
+        // 26.3 data pack format (verified against paper-26.3-273.jar version.json).
+        return 121;
     }
 
     private static void writePack(Path file, String namespace, JsonObject functions, BuildAnchor anchor,

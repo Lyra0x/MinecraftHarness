@@ -1,7 +1,7 @@
 # MinecraftHarness
 
-**Real-time AI Minecraft (1.21.x / 26.x) building, VFX/SFX, and playable command-block / datapack minigame harness powered by OpenClaw—or standalone as a single drop-in JAR.**  
-Type one line in chat (`!<prompt>`) and watch AI design original builds, interiors, and playable minigames right where you are looking—with **no client mods required** (vanilla Java 1.21.x / 26.x + optional Iris/shaders).
+**Real-time AI Minecraft (26.3) building, VFX/SFX, and playable command-block / datapack minigame harness powered by OpenClaw—or standalone as a single drop-in JAR.**  
+Type one line in chat (`!<prompt>`) and watch AI design original builds, interiors, and playable minigames right where you are looking—with **no client mods required** (vanilla Java 26.3 + optional Iris/shaders).
 
 > **[日本語クイックスタート (Japanese Quick Start)](#日本語クイックスタート)** は下部にあります。
 
@@ -9,7 +9,7 @@ Type one line in chat (`!<prompt>`) and watch AI design original builds, interio
 
 ## Highlights
 - **Hybrid Architecture — Single-JAR Standalone + OpenClaw Gateway Mode**:
-  - **Drop-in Single-JAR Mode**: Just drop `MinecraftHarness-*.jar` into your PaperMC / Purpur `plugins/` folder (1.21.0–1.21.x & 26.x) and run `/mh key <provider> <API_KEY>`—the built-in Java 21 agent runs with **zero Node.js or external processes required**.
+  - **Drop-in Single-JAR Mode**: Just drop `MinecraftHarness-*.jar` into your PaperMC / Purpur 26.3 `plugins/` folder and run `/mh key <provider> <API_KEY>`—the built-in Java 25 agent runs with **zero Node.js or external processes required**.
   - **OpenClaw Gateway + Live Dashboard Mode**: When the Node.js Bridge is connected (`.\restart-all.ps1`), the plugin automatically delegates to **OpenClaw** (`:18789`) over HTTP + in-memory Streamable HTTP MCP (or `.\restart-all.ps1 -Direct`). Works with Cerebras, OpenCode Go, OpenRouter, OpenDesign Go, Command Code, or any OpenAI-compatible provider.
 - **Streaming Speculative Execution & Activity-Aware Timeouts**:
   - Incrementally parses streamed tool-call JSON as tokens arrive and starts placing blocks in PaperMC **while the model is still generating** (in both Bridge and standalone JAR modes).
@@ -19,9 +19,9 @@ Type one line in chat (`!<prompt>`) and watch AI design original builds, interio
   - Full geometric primitive suite (`box`, `hollow_box`, `pillar`, `cylinder`, `dome`, `arch`, `stairs_run`, `bridge`, `spiral`, `ring`, `scatter`, `pattern`, `blocks`, `clear`)
   - Universal **`mirrorX`** (auto-flips directional facing & double-door hinges) and **`repeat`** modifiers on any op
   - **3D Region `move` / `shift` / `copy`** (plus `/mh shift <du>` / `/mh shift <dr> <du> <df>`) with 2-phase snapshot-first shifting so overlapping moves (e.g. lowering a build by 3 blocks) never corrupt blocks and remain fully undoable
-  - **Physical Auto-Fixers**: Auto-completes upper door halves & double-door hinges, bed heads, 2-block tall flora, stair headroom clearance (`autoHeadroom`), and common 1.21+ block-state aliases
+  - **Physical Auto-Fixers**: Auto-completes upper door halves & double-door hinges, bed heads, 2-block tall flora, stair headroom clearance (`autoHeadroom`), and common block-state aliases
 - **Playable Command Blocks & Datapacks**:
-  - Automatic Impulse/Repeating/Chain command block wiring (`auto:1b`, `{{REL r u f}}` coordinate macros, glass Command Core, arena triggers) and persistent `mc_function_pack` datapacks (1.21.0–1.21.x & 26.x `pack_format` auto-detected)
+  - Automatic Impulse/Repeating/Chain command block wiring (`auto:1b`, `{{REL r u f}}` coordinate macros, glass Command Core, arena triggers) and persistent `mc_function_pack` datapacks (26.3 `pack_format` 121)
   - 1ms live Mojang **Brigadier** syntax validation
 - **Cinematic VFX / SFX, Live HUD & Recording Tools**:
   - Hovering constructor drones firing particle lasers, FPS-capped `BlockDisplay` pop-in animations, pentatonic amethyst chimes, persistent `illumination` particle presets
@@ -33,19 +33,19 @@ Type one line in chat (`!<prompt>`) and watch AI design original builds, interio
 ---
 
 ## Project Layout
-- `plugin/` — PaperMC 1.21.x / 26.x Java plugin (`MinecraftHarness-*.jar`, local WebSocket `:25580`)
+- `plugin/` — PaperMC 26.3 Java plugin (`MinecraftHarness-*.jar`, local WebSocket `:25580`)
 - `bridge/` — Node.js TypeScript Bridge daemon (`:25581`), Telemetry Proxy (`:25582`), Direct Agent, MCP server (`mc_*`), and prompt workspace
 - `config/` — Clean configuration template (`openclaw.example.json`)
-- `server/` — PaperMC 1.21.4 local server setup & launch scripts
+- `server/` — PaperMC 26.3 local server setup & launch scripts
 
 ---
 
 ## Quick Start (Windows — 3 Steps)
 
 ### Prerequisites
-- **Java 21+** (Java 25+ if running PaperMC 26.x)
+- **Java 25+**
 - **Node.js 20+** (for the Bridge)
-- **Minecraft Java Edition 1.21.x / 26.x** (tested on PaperMC 1.21.4 and on PaperMC 26.3 build 273 with Java 25 — plugin load, Brigadier validation, world-coordinate building, datapack format detection, and undo were verified; older 1.21.x is tested on 1.21.4)
+- **Minecraft Java Edition 26.3** (tested on PaperMC 26.3 build 273 with Java 25 — plugin load, Brigadier validation, world-coordinate building, datapack format detection, and undo were verified)
 - An API key for Cerebras, OpenCode Go, OpenRouter, OpenDesign Go, Command Code, or any OpenAI Chat Completions-compatible model with tool calling
 
 > **Standalone Single-JAR Mode (No Node.js Required)**: You can download `MinecraftHarness-*.jar` directly from [GitHub Releases](https://github.com/ykundesu/MinecraftHarness/releases), drop it into your PaperMC / Purpur `plugins/` folder, start the server, and run `/mh key <cerebras|opencode-go|openrouter|opendesign|commandcode> <YOUR_API_KEY>` (or edit `plugins/MinecraftHarness/config.yml`). When no external Bridge is connected, the plugin's built-in Java AI agent handles prompts automatically! If you also run the Node.js Bridge (`.\restart-all.ps1`), the plugin automatically switches to OpenClaw Gateway + Live Telemetry Dashboard mode.
@@ -63,14 +63,14 @@ Copy-Item .env.example .env
 ```
 This automatically:
 - Bootstraps `.openclaw-home/.openclaw/openclaw.json` from `config/openclaw.example.json`
-- Downloads PaperMC 1.21.4 (first run only; see EULA notice below)
+- Downloads PaperMC 26.3 (first run only; see EULA notice below)
 - Builds the Java plugin (`plugin/`) and installs/builds the TypeScript Bridge (`bridge/`)
 - Launches **PaperMC (:25565)**, **OpenClaw Gateway (:18789)**, and **Bridge + Telemetry Dashboard (`http://127.0.0.1:25581/`)** in parallel *(automatically falls back to standalone Direct Mode if OpenClaw is not installed locally)*
 
 *(Options: `.\restart-all.ps1 -Build` to force rebuild, `.\restart-all.ps1 -StopOnly` to stop cleanly, `.\restart-all.ps1 -Direct` to run standalone without OpenClaw Gateway.)*
 
 ### 3. Join & build
-1. Connect in Minecraft Java 1.21.4 to `localhost:25565`.
+1. Connect in Minecraft Java 26.3 to `localhost:25565`.
 2. Make yourself OP in the PaperMC server console (`op <your_minecraft_name>`).
 3. Type in chat:
    ```text
@@ -80,7 +80,7 @@ This automatically:
 ---
 
 ## macOS / Linux Manual Launch
-1. Build the plugin and copy the JAR into your PaperMC 1.21.4 `plugins/` folder:
+1. Build the plugin and copy the JAR into your PaperMC 26.3 `plugins/` folder:
    ```bash
    cd plugin && ./gradlew build && cd ..
    ```
@@ -165,16 +165,16 @@ Put `MY_PROVIDER_API_KEY=...` in `.env` and select it with `.\set-provider.ps1 m
 - **Local / Trusted OP Use Only**: MinecraftHarness allows the AI to execute server commands (`mc_exec_commands`), wire command blocks (`mc_place_command_chain`), and deploy datapacks (`mc_function_pack`) with server console privileges.
   - All local sockets (`25580`, `25581`, `25582`, `18789`) bind strictly to `127.0.0.1`. **Never expose these ports to a public network or install this plugin on an untrusted public server.**
   - In-game triggers require the `minecraftharness.use` permission (defaults to `op`).
-- **Minecraft EULA**: Running `server/setup-server.ps1` downloads PaperMC 1.21.4 and writes `eula=true` to `server/eula.txt`. By running it, you indicate your agreement to the [Minecraft EULA](https://aka.ms/MinecraftEULA).
+- **Minecraft EULA**: Running `server/setup-server.ps1` downloads PaperMC 26.3 and writes `eula=true` to `server/eula.txt`. By running it, you indicate your agreement to the [Minecraft EULA](https://aka.ms/MinecraftEULA).
 
 ---
 
 ## 日本語クイックスタート
 
-**MinecraftHarness** は、マイクラ Java 版 **1.21.x / 26.x**（MOD不要・シェーダー対応）のチャット欄に `!作りたいもの` と打つだけで、視線の先にAIがオリジナル建築・内装・コマンドブロック製ミニゲームをリアルタイム生成してくれる PaperMC プラグイン＋Node.js ブリッジです。
+**MinecraftHarness** は、マイクラ Java 版 **26.3**（MOD不要・シェーダー対応）のチャット欄に `!作りたいもの` と打つだけで、視線の先にAIがオリジナル建築・内装・コマンドブロック製ミニゲームをリアルタイム生成してくれる PaperMC プラグイン＋Node.js ブリッジです。
 
 ### 必要環境
-- **Java 21 以上**（Paper 26.x で動かす場合は **Java 25 以上**） / **Node.js 20 以上** / **Minecraft Java 1.21.x または 26.x**（26.3 は PaperMC 26.3 build 273 + Java 25 で、プラグイン読込・Brigadier 検証・world 座標建築・データパック形式判定・undo を確認済み）
+- **Java 25 以上** / **Node.js 20 以上** / **Minecraft Java 26.3**（PaperMC 26.3 build 273 + Java 25 で、プラグイン読込・Brigadier 検証・world 座標建築・データパック形式判定・undo を確認済み）
 - Cerebras・OpenCode Go・OpenRouter・OpenDesign Go などの OpenAI 互換 API キー（OpenClaw モード標準／OpenClaw 未導入環境では `.\restart-all.ps1 -Direct` で自動スタンドアロン起動）
 
 ### JAR 単体で動かす場合（Node.js 不要・Mac / Linux / レンタルサーバー対応）
