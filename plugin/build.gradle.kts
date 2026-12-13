@@ -15,6 +15,7 @@ dependencies {
     compileOnly("org.java-websocket:Java-WebSocket:1.5.7")
 
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
+    testImplementation("com.google.code.gson:gson:2.14.0")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 

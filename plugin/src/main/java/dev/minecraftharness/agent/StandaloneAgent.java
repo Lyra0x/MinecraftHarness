@@ -415,6 +415,9 @@ public final class StandaloneAgent {
                 AtomicBoolean streamedAny = new AtomicBoolean(false);
                 int callNo = callCounter.incrementAndGet();
 
+                // Keep the turn's growing history bounded even in the middle of a 12-step build.
+                compactOldToolCallArguments(history);
+
                 StreamResult res = executeLlmStepWithRetries(
                     cfg, history, thinkingLevel, sessionId, callNo, playerName, filmMode, streamedOps, streamedAny
                 );
@@ -1328,6 +1331,28 @@ public final class StandaloneAgent {
                 m.content = new com.google.gson.JsonPrimitive("[Previous screenshot omitted]");
             }
         }
+        compactOldToolCallArguments(history);
+    }
+
+    /**
+     * Replaces old assistant tool-call arguments with small summaries, keeping the two most recent
+     * tool-call messages intact so the model can resume the current edit precisely.
+     */
+    private static void compactOldToolCallArguments(List<ChatMsg> history) {
+        int keepRecent = 2;
+        int seen = 0;
+        for (int i = history.size() - 1; i >= 0; i--) {
+            ChatMsg m = history.get(i);
+            if (!"assistant".equals(m.role) || m.toolCalls == null || m.toolCalls.isEmpty()) continue;
+            seen++;
+            if (seen <= keepRecent) continue;
+            List<ToolCall> compacted = new ArrayList<>(m.toolCalls.size());
+            for (ToolCall tc : m.toolCalls) {
+                compacted.add(new ToolCall(tc.id(), tc.name(),
+                    HistoryCompactor.compactToolArguments(tc.name(), tc.arguments())));
+            }
+            m.toolCalls = compacted;
+        }
     }
 
     private static String sanitizeReply(String text) {
@@ -1358,6 +1383,7 @@ public final class StandaloneAgent {
             .append(", facing ").append(a.has("cardinal") ? a.get("cardinal").getAsString() : "NORTH")
             .append(" (MC ").append(ctx.has("minecraftVersion") ? ctx.get("minecraftVersion").getAsString() : "26.3").append(")\n");
         sb.append("- Local basis: forwardVec=").append(a.get("forwardVec")).append(", rightVec=").append(a.get("rightVec")).append("\n");
+        sb.append(SnapshotSummary.formatPlayerAndGaze(ctx));
         sb.append("- Biome: ").append(ctx.has("biome") ? ctx.get("biome").getAsString() : "plains")
             .append(", worldTime: ").append(ctx.has("worldTime") ? ctx.get("worldTime").getAsLong() : 0).append("\n");
         if (ctx.has("terrain") && ctx.get("terrain").isJsonObject()) {

@@ -382,8 +382,21 @@ public final class SpatialContextProvider {
         if (player != null) {
             root.addProperty("playerName", player.getName());
             root.addProperty("gameMode", player.getGameMode().name());
-            Vector dir = player.getEyeLocation().getDirection();
+            Location eye = player.getEyeLocation();
+            Vector dir = eye.getDirection().normalize();
             root.add("lookVector", dblArr(dir.getX(), dir.getY(), dir.getZ()));
+
+            Location loc = player.getLocation();
+            JsonObject playerInfo = new JsonObject();
+            playerInfo.addProperty("name", player.getName());
+            playerInfo.add("position", dblArr(loc.getX(), loc.getY(), loc.getZ()));
+            playerInfo.add("blockPosition", intArr(loc.getBlockX(), loc.getBlockY(), loc.getBlockZ()));
+            playerInfo.add("eyePosition", dblArr(eye.getX(), eye.getY(), eye.getZ()));
+            playerInfo.addProperty("yaw", Math.round(eye.getYaw() * 10.0) / 10.0);
+            playerInfo.addProperty("pitch", Math.round(eye.getPitch() * 10.0) / 10.0);
+            playerInfo.add("lookVector", dblArr(dir.getX(), dir.getY(), dir.getZ()));
+            root.add("player", playerInfo);
+            root.add("lookTarget", buildLookTarget(world, eye, dir));
         }
 
         root.add("anchor", anchor.toJson());
@@ -434,6 +447,117 @@ public final class SpatialContextProvider {
         root.add("nearby", scanSurroundingSummary(world, anchor));
 
         return root;
+    }
+
+    /**
+     * Records the block the player is actually looking at, plus compact material information
+     * around it. This is the primary referent for "目の前 / これ / ここ / front / this / here".
+     */
+    private JsonObject buildLookTarget(World world, Location eye, Vector dir) {
+        JsonObject out = new JsonObject();
+        out.addProperty("label", "PRIMARY_REFERENT");
+        out.addProperty("meaning",
+            "The block the player is looking at. Resolve 目の前/これ/ここ/front/this/here to this block when applicable.");
+        RayTraceResult hit = world.rayTraceBlocks(eye, dir, 64.0, FluidCollisionMode.NEVER, true);
+        if (hit == null || hit.getHitBlock() == null) {
+            out.addProperty("hit", false);
+            out.addProperty("note",
+                "No block hit within 64 blocks. Use player.position / player.lookVector and the projected ground ahead.");
+            return out;
+        }
+
+        Block block = hit.getHitBlock();
+        BlockFace face = hit.getHitBlockFace();
+        out.addProperty("hit", true);
+
+        JsonObject info = new JsonObject();
+        info.add("pos", intArr(block.getX(), block.getY(), block.getZ()));
+        info.addProperty("material", block.getType().name().toLowerCase(Locale.ROOT));
+        info.addProperty("blockData", block.getBlockData().getAsString());
+        info.addProperty("face", face != null ? face.name() : "UNKNOWN");
+        if (hit.getHitPosition() != null) {
+            info.addProperty("distance", Math.round(eye.toVector().distance(hit.getHitPosition()) * 10.0) / 10.0);
+        }
+        out.add("block", info);
+
+        if (face != null) {
+            Block placement = block.getRelative(face);
+            JsonObject p = new JsonObject();
+            p.add("pos", intArr(placement.getX(), placement.getY(), placement.getZ()));
+            p.addProperty("material", placement.getType().name().toLowerCase(Locale.ROOT));
+            p.addProperty("role", "adjacent cell on the hit face (where new blocks would be placed)");
+            out.add("placement", p);
+        }
+
+        Cardinal card = Cardinal.fromDirection(dir);
+        out.add("nearbyMaterialCounts", nearbyMaterialCounts(world, block, card));
+        out.add("verticalSection", verticalSection(world, block, card));
+        return out;
+    }
+
+    private JsonObject nearbyMaterialCounts(World world, Block hit, Cardinal card) {
+        Map<String, Integer> counts = new HashMap<>();
+        for (int r = -3; r <= 3; r++) {
+            for (int u = -2; u <= 2; u++) {
+                for (int f = -1; f <= 1; f++) {
+                    int wx = hit.getX() + card.rightX * r + card.forwardX * f;
+                    int wz = hit.getZ() + card.rightZ * r + card.forwardZ * f;
+                    int wy = hit.getY() + u;
+                    if (wy < world.getMinHeight() || wy >= world.getMaxHeight()) continue;
+                    Material m = world.getBlockAt(wx, wy, wz).getType();
+                    if (m.isAir()) continue;
+                    counts.merge(m.name().toLowerCase(Locale.ROOT), 1, Integer::sum);
+                }
+            }
+        }
+        JsonObject out = new JsonObject();
+        out.addProperty("box", "right=-3..3, up=-2..2, forward=-1..1 (forward=away from player)");
+        out.addProperty("nonAirBlocks", counts.values().stream().mapToInt(Integer::intValue).sum());
+        JsonObject top = new JsonObject();
+        counts.entrySet().stream()
+            .sorted((a, b) -> Integer.compare(b.getValue(), a.getValue()))
+            .limit(8)
+            .forEach(e -> top.addProperty(e.getKey(), e.getValue()));
+        out.add("counts", top);
+        return out;
+    }
+
+    /** Small vertical wall slice (right x up) through the gaze block, using single-char symbols. */
+    private JsonObject verticalSection(World world, Block hit, Cardinal card) {
+        int rMin = -5, rMax = 5, uMin = -4, uMax = 4;
+        char[] alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789".toCharArray();
+        Map<String, Character> symbols = new java.util.LinkedHashMap<>();
+        symbols.put("air", '.');
+        int next = 0;
+        JsonArray rows = new JsonArray();
+        for (int u = uMax; u >= uMin; u--) {
+            StringBuilder row = new StringBuilder(rMax - rMin + 1);
+            for (int r = rMin; r <= rMax; r++) {
+                int wx = hit.getX() + card.rightX * r;
+                int wz = hit.getZ() + card.rightZ * r;
+                int wy = hit.getY() + u;
+                if (wy < world.getMinHeight() || wy >= world.getMaxHeight()) {
+                    row.append('?');
+                    continue;
+                }
+                Material m = world.getBlockAt(wx, wy, wz).getType();
+                String key = m.isAir() ? "air" : m.name().toLowerCase(Locale.ROOT);
+                Character symbol = symbols.get(key);
+                if (symbol == null) {
+                    symbol = next < alphabet.length ? alphabet[next++] : '?';
+                    symbols.put(key, symbol);
+                }
+                row.append(symbol.charValue());
+            }
+            rows.add(row.toString());
+        }
+        JsonObject legend = new JsonObject();
+        symbols.forEach((material, symbol) -> legend.addProperty(String.valueOf(symbol), material));
+        JsonObject out = new JsonObject();
+        out.addProperty("axes", "cols=right(-5..+5), rows=up(+4..-4), origin=gaze block");
+        out.add("legend", legend);
+        out.add("rows", rows);
+        return out;
     }
 
     private JsonObject scanSurroundingSummary(World world, BuildAnchor anchor) {
