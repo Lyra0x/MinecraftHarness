@@ -8,6 +8,18 @@
 # Default reasoning effort (off | minimal | low | medium | high)
 reasoning: low
 
+# Long prompts can be loaded instead of pasted into chat (256 char limit):
+#   /mh @https://example.com/prompt.md            (download over https)
+#   /mh @my-prompt                                (reads plugins/MinecraftHarness/prompts/my-prompt.md)
+#   /mh buildat <x> <y> <z> <w> <h> <d> @https://example.com/prompt.md extra instructions
+promptUrl:
+  # Empty list = any https host is allowed. Exact hosts and "*.example.com" wildcards are supported.
+  allowedHosts: []
+  # Maximum prompt size in bytes (downloaded or read from disk).
+  maxBytes: 65536
+  # Download timeout in seconds (connect and read).
+  timeoutSeconds: 10
+
 standalone:
   # Automatically handle prompts inside the JAR when no external Bridge is connected
   enabled: true

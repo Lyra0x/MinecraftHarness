@@ -18,6 +18,10 @@ import dev.minecraftharness.fx.CameraRig;
 import dev.minecraftharness.fx.MarkdownChatRenderer;
 import dev.minecraftharness.fx.TelemetryHud;
 import dev.minecraftharness.fx.VfxEngine;
+import dev.minecraftharness.prompt.PromptResolver;
+import dev.minecraftharness.prompt.PromptResult;
+import dev.minecraftharness.prompt.PromptSource;
+import dev.minecraftharness.prompt.PromptUrlFetcher;
 import dev.minecraftharness.ws.HarnessWebSocketServer;
 import io.papermc.paper.event.player.AsyncChatEvent;
 import net.kyori.adventure.text.Component;
@@ -56,6 +60,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 
 public final class MinecraftHarnessPlugin extends JavaPlugin implements Listener, CommandExecutor, TabCompleter {
 
@@ -69,6 +74,7 @@ public final class MinecraftHarnessPlugin extends JavaPlugin implements Listener
     private TelemetryHud telemetryHud;
     private HarnessWebSocketServer wsServer;
     private StandaloneAgent standaloneAgent;
+    private PromptResolver promptResolver;
 
     private record ModelEntry(String ref, String provider, String modelId, String name, String apiKeyEnv, boolean hasApiKey) {}
 
@@ -118,6 +124,11 @@ public final class MinecraftHarnessPlugin extends JavaPlugin implements Listener
         this.telemetryHud = new TelemetryHud();
         this.standaloneAgent = new StandaloneAgent(this, this::handleSyncWsAction);
         refreshStandaloneModels();
+        this.promptResolver = new PromptResolver(
+            getDataFolder().toPath().resolve("prompts"),
+            getConfig().getInt("promptUrl.maxBytes", PromptUrlFetcher.DEFAULT_MAX_BYTES),
+            Math.max(1, getConfig().getInt("promptUrl.timeoutSeconds", 10)) * 1000,
+            getConfig().getStringList("promptUrl.allowedHosts"));
 
         getLogger().info("Brigadier validator status: " + commandWirer.getBrigadierStatus());
 
@@ -189,7 +200,7 @@ public final class MinecraftHarnessPlugin extends JavaPlugin implements Listener
         }
 
         String prompt = text.substring(1).trim();
-        Bukkit.getScheduler().runTask(this, () -> dispatchPrompt(player, prompt));
+        Bukkit.getScheduler().runTask(this, () -> resolvePromptAndDispatch(player, prompt, null));
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -211,6 +222,41 @@ public final class MinecraftHarnessPlugin extends JavaPlugin implements Listener
         if (buildPacer != null) {
             buildPacer.unguardFluidAt(event.getBlock());
         }
+    }
+
+    /**
+     * Resolves a leading {@code @<https-url>} or {@code @<name>} reference asynchronously
+     * (download or file read) and only then dispatches the prompt on the main thread.
+     * A failed source shows the reason and never starts a build.
+     */
+    private void resolvePromptAndDispatch(Player player, String rawPrompt, BuildRegion region) {
+        PromptSource source = PromptSource.parse(rawPrompt);
+        if (source == null) {
+            dispatchPrompt(player, rawPrompt, region);
+            return;
+        }
+        UUID playerId = player.getUniqueId();
+        String label = source.kind() == PromptSource.Kind.URL ? source.target() : "@" + source.target();
+        player.sendMessage(Component.text("⏳ Loading prompt from " + label + " ...", NamedTextColor.GRAY));
+        Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+            PromptResult result = promptResolver.resolve(source);
+            Bukkit.getScheduler().runTask(this, () -> {
+                Player target = Bukkit.getPlayer(playerId);
+                if (target == null || !target.isOnline()) return;
+                if (!result.ok()) {
+                    target.sendMessage(Component.text("✖ Prompt load failed: ", NamedTextColor.RED)
+                        .append(Component.text(result.error(), NamedTextColor.YELLOW)));
+                    target.sendMessage(Component.text("Nothing was built. Fix the prompt source and try again.", NamedTextColor.GRAY));
+                    return;
+                }
+                String resolved = source.appendRemainder(result.text()).trim();
+                if (resolved.isEmpty()) {
+                    target.sendMessage(Component.text("✖ The prompt source was empty. Nothing was built.", NamedTextColor.RED));
+                    return;
+                }
+                dispatchPrompt(target, resolved, region);
+            });
+        });
     }
 
     private void dispatchPrompt(Player player, String prompt) {
@@ -245,11 +291,12 @@ public final class MinecraftHarnessPlugin extends JavaPlugin implements Listener
             buildPacer.clearBuildRegion();
         }
 
+        String shown = abbreviate(prompt, 240);
         if (cameraRig.isFilmMode()) {
-            player.sendActionBar(Component.text("⚡ " + prompt, NamedTextColor.AQUA));
+            player.sendActionBar(Component.text("⚡ " + shown, NamedTextColor.AQUA));
         } else {
             player.sendMessage(Component.text("⚡ " + runtimeLbl + " (" + reasoningMode + "): ", NamedTextColor.AQUA)
-                .append(Component.text(prompt, NamedTextColor.WHITE)));
+                .append(Component.text(shown, NamedTextColor.WHITE)));
             if (region != null) {
                 player.sendMessage(Component.text("▣ buildat region: " + region.describe()
                     + " — out-of-region blocks will be discarded", NamedTextColor.GOLD));
@@ -977,7 +1024,7 @@ public final class MinecraftHarnessPlugin extends JavaPlugin implements Listener
                     sender.sendMessage("§bUsage: §f/mh buildat <x> <y> <z> <w> <h> <d> <prompt...>");
                     return true;
                 }
-                dispatchPrompt(p, buildatPrompt, region);
+                resolvePromptAndDispatch(p, buildatPrompt, region);
             }
             case "shift" -> {
                 if (args.length < 2) {
@@ -1028,7 +1075,7 @@ public final class MinecraftHarnessPlugin extends JavaPlugin implements Listener
             default -> {
                 if (sender instanceof Player p) {
                     String prompt = String.join(" ", args);
-                    dispatchPrompt(p, prompt);
+                    resolvePromptAndDispatch(p, prompt, null);
                 } else {
                     sender.sendMessage("Only players can run prompt commands.");
                 }
@@ -1040,7 +1087,13 @@ public final class MinecraftHarnessPlugin extends JavaPlugin implements Listener
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (args.length == 1) {
+            if (args[0].startsWith("@")) {
+                return promptNameSuggestions(args[0]);
+            }
             return List.of("model", "key", "undo", "reset", "shift", "buildat", "film", "hud", "cam", "fx", "speed", "reasoning", "effort", "session", "history", "new", "stop", "status");
+        }
+        if (args.length == 8 && "buildat".equalsIgnoreCase(args[0])) {
+            return promptNameSuggestions(args[7]);
         }
         if (args.length == 2) {
             return switch (args[0].toLowerCase(Locale.ROOT)) {
@@ -1072,6 +1125,14 @@ public final class MinecraftHarnessPlugin extends JavaPlugin implements Listener
             return List.of("on", "off");
         }
         return List.of();
+    }
+
+    private List<String> promptNameSuggestions(String prefix) {
+        List<String> suggestions = new ArrayList<>();
+        for (String name : promptResolver.listLocalPromptNames()) {
+            suggestions.add("@" + name);
+        }
+        return suggestions.stream().filter(s -> s.startsWith(prefix)).toList();
     }
 
     private JsonObject handleCameraSnap(JsonObject params, String playerName) {
@@ -1183,6 +1244,11 @@ public final class MinecraftHarnessPlugin extends JavaPlugin implements Listener
         int y = arr.size() > 1 ? arr.get(1).getAsInt() : fallback[1];
         int z = arr.size() > 2 ? arr.get(2).getAsInt() : fallback[2];
         return new int[]{x, y, z};
+    }
+
+    private static String abbreviate(String text, int max) {
+        if (text == null || text.length() <= max) return text;
+        return text.substring(0, max) + "… (" + text.length() + " chars)";
     }
 
     private static double parseDouble(String s, double fallback) {

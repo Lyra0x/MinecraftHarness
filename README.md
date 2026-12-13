@@ -143,8 +143,33 @@ Put `MY_PROVIDER_API_KEY=...` in `.env` and select it with `.\set-provider.ps1 m
 
 ---
 
+## Long Prompts (URL / Local File)
+
+Minecraft chat is limited to 256 characters, so long prompts can be loaded instead of pasted.
+
+**From a URL** (`@https://...`): the text is downloaded and used as the prompt. Words after the URL are appended to the end of the downloaded text:
+```text
+/mh @https://temp.ht1.top/abc123
+/mh buildat -500 -60 -500 64 36 64 @https://temp.ht1.top/abc123 Focus on interiors
+!@https://temp.ht1.top/abc123
+```
+
+**From disk** (`@<name>`): reads `plugins/MinecraftHarness/prompts/<name>.md` (a trailing `.md` is optional):
+```text
+/mh @oasis-lobby
+/mh buildat -500 -60 -500 64 36 64 @oasis-lobby
+```
+See `examples/prompts/oasis-lobby.md` for a complete example prompt.
+
+Downloads run asynchronously and then go through the normal prompt pipeline. If loading fails, the reason is shown in chat and nothing is built.
+
+**Security guards**: https only, 64 KB size cap, 10 s timeout, at most 3 redirects (each target re-validated), `text/*` content type only, UTF-8 decoding, and private / loopback / link-local / reserved IPs are rejected after DNS resolution (SSRF protection). Restrict hosts with `promptUrl.allowedHosts` in `plugins/MinecraftHarness/config.yml` (empty = any https host).
+
+---
+
 ## In-Game Commands
 - `!<prompt>` or `/mh <prompt>` — Build, edit, or create minigames at your gaze target
+- `/mh @<url|name>` or `!@<url|name>` — Load a long prompt from an https URL or `plugins/MinecraftHarness/prompts/<name>.md` (extra words after the reference are appended)
 - `/mh model [name]` — Show clickable model selector in chat or switch active provider/model live (e.g. `/mh model cerebras`, `/mh model opendesign`, `/mh model opencode-go`, `/mh model openrouter/deepseek/deepseek-v3.2`)
 - `/mh key <provider> <api-key>` — Save a provider API key to `plugins/MinecraftHarness/config.yml` for Standalone Single-JAR Mode
 - `!new` / `/mh session list|use <name>` — Reset or switch conversation sessions for your player
@@ -211,11 +236,33 @@ Put `MY_PROVIDER_API_KEY=...` in `.env` and select it with `.\set-provider.ps1 m
   - `/mh undo` — 直前の建築・エンティティをきれいに元に戻す
   - `/mh shift -3` — 直前の建築を丸ごと下へ 3 ブロック移動（`/mh shift <右> <上> <前>`）
   - `/mh buildat <x> <y> <z> <w> <h> <d> <指示...>` — 範囲を座標で固定して建築。`(x,y,z)` が最小コーナー、`w/h/d` は `+X/+Y/+Z` 方向の正のサイズ（両端含む: `x..x+w-1`, `y..y+h-1`, `z..z+d-1`）。範囲外ブロックはプラグインが破棄し、件数をログに残します。各辺 256・体積 1,000,000 ブロックまで。実行中はコマンド／コマンドブロック／データパックを無効化。undo・shift・直近構造の対象になります
+  - `/mh @<URL|名前>` / `!@<URL|名前>` — 長文プロンプトを読み込み（下記参照）
   - `!new` — 会話履歴をリセットして新しい話題に切り替える
   - `/mh reasoning <off|low|medium|high>` — AI の思考量（`reasoning_effort`）を変更
   - `/mh film on` / `/mh cam orbit` — 録画向けの HUD 非表示・自動周回カメラ
   - `/mh status` / `/mh stop` — 現在の動作モード（`OpenClaw` / `Direct AI` / `Standalone`）確認やビルド中断
 - **ライブダッシュボード**: ブラウザで **`http://127.0.0.1:25581/`** を開くと、AIの思考テキスト・TTFT・TPS・出力トークン数・キャッシュヒット率・スクショ・モデル切替をリアルタイムで確認できます（推論やツール呼び出しが動いている間はタイムアウトで切れないアイドル監視方式）。
+
+### 長文プロンプト（URL / ローカルファイル）
+
+マイクラのチャットは256文字までなので、長いプロンプトは貼らずに読み込めます。
+
+- **URL から**: `@https://...` で本文をダウンロードします。URL の後ろに続けた文章は本文の末尾に追記されます。
+  ```text
+  /mh @https://temp.ht1.top/abc123
+  /mh buildat -500 -60 -500 64 36 64 @https://temp.ht1.top/abc123 内装を重点的に
+  !@https://temp.ht1.top/abc123
+  ```
+- **ローカルファイルから**: `@<名前>` で `plugins/MinecraftHarness/prompts/<名前>.md` を読み込みます（末尾の `.md` は省略可）。
+  ```text
+  /mh @oasis-lobby
+  /mh buildat -500 -60 -500 64 36 64 @oasis-lobby
+  ```
+  例: `examples/prompts/oasis-lobby.md`
+
+ダウンロードは非同期で実行され、その後は通常のプロンプト経路に流れます。読み込みに失敗した場合は理由がチャットに表示され、建築は開始されません。
+
+**セキュリティ**: https のみ許可、64KB 上限、10秒タイムアウト、リダイレクト最大3回（各リダイレクト先を再検証）、`text/*` のみ・UTF-8 として読込、DNS 解決後のプライベート／ループバック／リンクローカル等の IP を拒否（SSRF対策）。許可ホストは `plugins/MinecraftHarness/config.yml` の `promptUrl.allowedHosts` で制限できます（空なら全 https ホスト）。
 
 ---
 
