@@ -1,8 +1,10 @@
 package dev.minecraftharness.prompt;
 
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -53,6 +55,41 @@ class PromptResolverTest {
     }
 
     @Test
+    void rejectsSymlinkEscapingPromptsDirectory(@TempDir Path dir) throws Exception {
+        Path prompts = Files.createDirectory(dir.resolve("prompts"));
+        Path outside = dir.resolve("secret.md");
+        Files.writeString(outside, "secret", StandardCharsets.UTF_8);
+        try {
+            Files.createSymbolicLink(prompts.resolve("leak.md"), outside);
+        } catch (UnsupportedOperationException | IOException ex) {
+            Assumptions.assumeTrue(false, "symlinks not supported: " + ex);
+        }
+        PromptResolver resolver = new PromptResolver(prompts, 1024, 1000, List.of());
+
+        PromptResult result = resolver.resolve(new PromptSource(PromptSource.Kind.LOCAL, "leak", ""));
+        assertFalse(result.ok());
+        assertTrue(result.error().contains("outside the prompts directory"));
+        assertTrue(resolver.listLocalPromptNames().isEmpty());
+    }
+
+    @Test
+    void allowsSymlinkThatStaysInsidePromptsDirectory(@TempDir Path dir) throws Exception {
+        Path prompts = Files.createDirectory(dir.resolve("prompts"));
+        Path target = prompts.resolve("oasis-lobby.md");
+        Files.writeString(target, "inside", StandardCharsets.UTF_8);
+        try {
+            Files.createSymbolicLink(prompts.resolve("alias.md"), target);
+        } catch (UnsupportedOperationException | IOException ex) {
+            Assumptions.assumeTrue(false, "symlinks not supported: " + ex);
+        }
+        PromptResolver resolver = new PromptResolver(prompts, 1024, 1000, List.of());
+
+        PromptResult result = resolver.resolve(new PromptSource(PromptSource.Kind.LOCAL, "alias", ""));
+        assertTrue(result.ok());
+        assertEquals("inside", result.text());
+    }
+
+    @Test
     void rejectsOversizedLocalFile(@TempDir Path dir) throws Exception {
         Files.writeString(dir.resolve("big.md"), "x".repeat(2048), StandardCharsets.UTF_8);
         PromptResolver resolver = new PromptResolver(dir, 1024, 1000, List.of());
@@ -60,6 +97,16 @@ class PromptResolverTest {
         PromptResult result = resolver.resolve(new PromptSource(PromptSource.Kind.LOCAL, "big", ""));
         assertFalse(result.ok());
         assertTrue(result.error().contains("too large"));
+    }
+
+    @Test
+    void rejectsControlCharactersInLocalFile(@TempDir Path dir) throws Exception {
+        Files.write(dir.resolve("bad.md"), new byte[]{'a', 0, 'b'});
+        PromptResolver resolver = new PromptResolver(dir, 1024, 1000, List.of());
+
+        PromptResult result = resolver.resolve(new PromptSource(PromptSource.Kind.LOCAL, "bad", ""));
+        assertFalse(result.ok());
+        assertTrue(result.error().contains("control character"));
     }
 
     @Test

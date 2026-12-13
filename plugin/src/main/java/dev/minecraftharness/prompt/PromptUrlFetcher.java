@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Function;
+import java.util.zip.GZIPInputStream;
 
 /**
  * Downloads prompt text over HTTPS with SSRF, size, timeout, redirect and content-type guards.
@@ -23,6 +24,12 @@ import java.util.function.Function;
  * https only, optional host allow-list, and every DNS answer checked against
  * private/loopback/link-local/reserved ranges. No Bukkit dependency, so the policy and the
  * fetching machinery stay unit-testable.</p>
+ *
+ * <p><b>DNS rebinding limitation:</b> the policy check resolves the host, but
+ * {@link HttpURLConnection} resolves it again when it connects, so validation and connection are
+ * not atomic (TOCTOU). Pinning the validated address would require a custom TLS stack that keeps
+ * SNI and certificate hostname verification intact, which is intentionally not attempted here.
+ * Use {@code promptUrl.allowedHosts} to limit downloads to hosts you trust.</p>
  */
 public final class PromptUrlFetcher {
 
@@ -46,7 +53,7 @@ public final class PromptUrlFetcher {
         try {
             uri = new URI(rawUrl.trim());
         } catch (URISyntaxException ex) {
-            return PromptResult.error("invalid URL: " + ex.getMessage());
+            return PromptResult.error("invalid URL");
         }
         return fetch(uri, this::policyError);
     }
@@ -101,48 +108,99 @@ public final class PromptUrlFetcher {
         return null;
     }
 
-    /** True for loopback, private, link-local, multicast, CGNAT and other non-public ranges. */
+    /** True for loopback, private, link-local, multicast, documentation and other non-public ranges. */
     public static boolean isBlockedAddress(InetAddress address) {
         if (address == null) return true;
         if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()
             || address.isSiteLocalAddress() || address.isMulticastAddress()) {
             return true;
         }
-        byte[] bytes = address.getAddress();
-        if (bytes.length == 4) {
-            int first = bytes[0] & 0xFF;
-            int second = bytes[1] & 0xFF;
+        byte[] b = address.getAddress();
+        if (b.length == 4) {
+            int first = b[0] & 0xFF;
+            int second = b[1] & 0xFF;
+            int third = b[2] & 0xFF;
             if (first == 0) return true;                                      // 0.0.0.0/8
-            if (first == 100 && second >= 64 && second <= 127) return true;   // 100.64.0.0/10 (CGNAT)
-            if (first == 192 && second == 0 && (bytes[2] & 0xFF) == 0) return true; // 192.0.0.0/24
-            if (first == 198 && (second == 18 || second == 19)) return true;  // 198.18.0.0/15
+            if (first == 100 && second >= 64 && second <= 127) return true;   // 100.64.0.0/10 CGNAT
+            if (first == 192 && second == 0 && third == 0) return true;       // 192.0.0.0/24
+            if (first == 192 && second == 0 && third == 2) return true;       // 192.0.2.0/24 TEST-NET-1
+            if (first == 192 && second == 31 && third == 196) return true;    // 192.31.196.0/24 AS112
+            if (first == 192 && second == 52 && third == 193) return true;    // 192.52.193.0/24 AMT
+            if (first == 192 && second == 88 && third == 99) return true;     // 192.88.99.0/24 6to4 relay
+            if (first == 192 && second == 175 && third == 48) return true;    // 192.175.48.0/24 AS112
+            if (first == 198 && (second == 18 || second == 19)) return true;  // 198.18.0.0/15 benchmark
+            if (first == 198 && second == 51 && third == 100) return true;    // 198.51.100.0/24 TEST-NET-2
+            if (first == 198 && second == 97 && third == 38) return true;     // 198.97.38.0/24
+            if (first == 203 && second == 0 && third == 113) return true;     // 203.0.113.0/24 TEST-NET-3
             return first >= 240;                                             // 240.0.0.0/4 reserved
         }
-        if (bytes.length == 16) {
-            boolean mapped = true;
-            for (int i = 0; i < 10; i++) {
-                if (bytes[i] != 0) {
-                    mapped = false;
-                    break;
-                }
+        if (b.length == 16) {
+            if (isIpv4Mapped(b)) {
+                return isBlockedAddress(ipv4(b, 12));
             }
-            if (mapped && (bytes[10] & 0xFF) == 0xFF && (bytes[11] & 0xFF) == 0xFF) {
-                try {
-                    return isBlockedAddress(InetAddress.getByAddress(
-                        new byte[]{bytes[12], bytes[13], bytes[14], bytes[15]}));
-                } catch (UnknownHostException ex) {
-                    return true;
-                }
+            if (prefix(b, 0x00, 0x64, 0xFF, 0x9B) && zeroes(b, 4, 8)) {
+                // 64:ff9b::/96 NAT64: the low 32 bits are the embedded IPv4 address.
+                return isBlockedAddress(ipv4(b, 12));
             }
-            if ((bytes[0] & 0xFE) == 0xFC) return true;                       // fc00::/7 unique local
+            if (prefix(b, 0x00, 0x64, 0xFF, 0x9B, 0x00, 0x01)) return true;   // 64:ff9b:1::/48 local NAT64
+            if (prefix(b, 0x01, 0x00)) return true;                           // 100::/64 discard-only
+            if (prefix(b, 0x20, 0x01, 0x00, 0x01) && zeroes(b, 4, 11)
+                && (b[15] == 1 || b[15] == 2)) return true;                    // 2001:1::1 PCP, 2001:1::2 TURN
+            if (prefix(b, 0x20, 0x01, 0x00, 0x03)) return true;               // 2001:3::/32 AMT
+            if (prefix(b, 0x20, 0x01, 0x00, 0x04, 0x01, 0x12)) return true;   // 2001:4:112::/48 AS112
+            if (prefix(b, 0x20, 0x01, 0x0D, 0xB8)) return true;               // 2001:db8::/32 documentation
+            if (prefix(b, 0x20, 0x01, 0x00, 0x02, 0x00, 0x00)) return true;     // 2001:2::/48 benchmark
+            if (prefix(b, 0x20, 0x01, 0x00, 0x10) && (b[4] & 0xF0) == 0) return true; // 2001:10::/28 ORCHIDv1
+            if (prefix(b, 0x20, 0x01, 0x00, 0x20) && (b[4] & 0xF0) == 0) return true; // 2001:20::/28 ORCHIDv2
+            if (prefix(b, 0x20, 0x02)) return true;                           // 2002::/16 6to4
+            if (prefix(b, 0x26, 0x20, 0x00, 0x4F, 0x80, 0x00)) return true;   // 2620:4f:8000::/48 AS112-v6
+            if (b[0] == 0x3F && (b[1] & 0xFF) == 0xFF && (b[2] & 0xF0) == 0x00) return true; // 3fff::/20 documentation
+            if (prefix(b, 0x5F, 0x00)) return true;                           // 5f00::/16 SRv6 SIDs
+            if ((b[0] & 0xFE) == 0xFC) return true;                           // fc00::/7 unique local
+            if (zeroes(b, 0, 12)) return true;                                // ::/96 IPv4-compatible
         }
         return false;
     }
 
-    public static boolean isTextContentType(String contentType) {
-        if (contentType == null) return false;
+    private static boolean isIpv4Mapped(byte[] b) {
+        for (int i = 0; i < 10; i++) {
+            if (b[i] != 0) return false;
+        }
+        return (b[10] & 0xFF) == 0xFF && (b[11] & 0xFF) == 0xFF;
+    }
+
+    private static boolean zeroes(byte[] b, int from, int length) {
+        for (int i = from; i < from + length; i++) {
+            if (b[i] != 0) return false;
+        }
+        return true;
+    }
+
+    private static boolean prefix(byte[] b, int... prefix) {
+        if (b.length < prefix.length) return false;
+        for (int i = 0; i < prefix.length; i++) {
+            if ((b[i] & 0xFF) != prefix[i]) return false;
+        }
+        return true;
+    }
+
+    private static InetAddress ipv4(byte[] b, int offset) {
+        try {
+            return InetAddress.getByAddress(new byte[]{b[offset], b[offset + 1], b[offset + 2], b[offset + 3]});
+        } catch (UnknownHostException ex) {
+            return null;
+        }
+    }
+
+    /**
+     * Text and generic binary-download content types are accepted because temporary file hosts
+     * commonly serve Markdown as {@code application/octet-stream}. The body is still validated as
+     * strict UTF-8 without disallowed control characters, so a real binary payload is rejected.
+     */
+    public static boolean isAllowedContentType(String contentType) {
+        if (contentType == null || contentType.isBlank()) return true;
         String base = contentType.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
-        return base.startsWith("text/");
+        return base.startsWith("text/") || base.equals("application/octet-stream");
     }
 
     /** Reads at most {@code maxBytes}; returns {@code null} when the stream is larger. */
@@ -167,10 +225,52 @@ public final class PromptUrlFetcher {
                 .decode(ByteBuffer.wrap(data))
                 .toString();
             if (!text.isEmpty() && text.charAt(0) == '\uFEFF') text = text.substring(1);
-            return PromptResult.ok(text);
+            String controlError = PromptText.validate(text);
+            return controlError == null ? PromptResult.ok(text) : PromptResult.error(controlError);
         } catch (CharacterCodingException ex) {
             return PromptResult.error("response is not valid UTF-8");
         }
+    }
+
+    /** Scheme/host/port/path only: drops userinfo, query and fragment for chat display. */
+    public static String maskForDisplay(String rawUrl) {
+        if (rawUrl == null) return "(url)";
+        String trimmed = rawUrl.trim();
+        try {
+            URI uri = new URI(trimmed);
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            if (scheme != null && host != null) {
+                StringBuilder out = new StringBuilder(scheme).append("://").append(host);
+                if (uri.getPort() != -1) out.append(':').append(uri.getPort());
+                String path = uri.getRawPath();
+                if (path != null) out.append(path);
+                return out.toString();
+            }
+        } catch (URISyntaxException ignored) {
+            // Fall through to the string-based cleanup below.
+        }
+        String text = trimmed;
+        int query = text.indexOf('?');
+        if (query >= 0) text = text.substring(0, query);
+        int fragment = text.indexOf('#');
+        if (fragment >= 0) text = text.substring(0, fragment);
+        int schemeEnd = text.indexOf("://");
+        if (schemeEnd >= 0) {
+            int at = text.indexOf('@', schemeEnd + 3);
+            int slash = text.indexOf('/', schemeEnd + 3);
+            if (at >= 0 && (slash < 0 || at < slash)) {
+                text = text.substring(0, schemeEnd + 3) + text.substring(at + 1);
+            }
+        }
+        return text;
+    }
+
+    /** Removes credentials and query strings from any URLs that appear in error text. */
+    static String sanitizeErrorText(String message) {
+        if (message == null) return "unknown error";
+        String text = message.replaceAll("(?i)(https?://)[^\\s/?#@]+@", "$1");
+        return text.replaceAll("(?i)(https?://[^\\s?#]+)\\?[^\\s#]*", "$1");
     }
 
     /**
@@ -185,11 +285,12 @@ public final class PromptUrlFetcher {
             HttpURLConnection connection = null;
             try {
                 connection = (HttpURLConnection) current.toURL().openConnection();
+                // HttpURLConnection re-resolves the host on connect (see the class comment).
                 connection.setInstanceFollowRedirects(false);
                 connection.setConnectTimeout(timeoutMs);
                 connection.setReadTimeout(timeoutMs);
                 connection.setRequestProperty("User-Agent", "MinecraftHarness-PromptFetcher");
-                connection.setRequestProperty("Accept", "text/*");
+                connection.setRequestProperty("Accept", "text/*, application/octet-stream");
                 int status = connection.getResponseCode();
                 if (status >= 300 && status < 400) {
                     String location = connection.getHeaderField("Location");
@@ -206,7 +307,7 @@ public final class PromptUrlFetcher {
                     return PromptResult.error("HTTP " + status);
                 }
                 String contentType = connection.getContentType();
-                if (!isTextContentType(contentType)) {
+                if (!isAllowedContentType(contentType)) {
                     return PromptResult.error("unsupported Content-Type: "
                         + (contentType == null ? "(none)" : contentType));
                 }
@@ -214,7 +315,17 @@ public final class PromptUrlFetcher {
                 if (length > maxBytes) {
                     return PromptResult.error("response too large (" + length + " > " + maxBytes + " bytes)");
                 }
-                try (InputStream in = connection.getInputStream()) {
+                String contentEncoding = connection.getHeaderField("Content-Encoding");
+                try (InputStream raw = connection.getInputStream()) {
+                    InputStream in = raw;
+                    if (contentEncoding != null) {
+                        String encoding = contentEncoding.trim().toLowerCase(Locale.ROOT);
+                        if (encoding.equals("gzip") || encoding.equals("x-gzip")) {
+                            in = new GZIPInputStream(raw);
+                        } else if (!encoding.isEmpty() && !encoding.equals("identity")) {
+                            return PromptResult.error("unsupported Content-Encoding: " + contentEncoding);
+                        }
+                    }
                     byte[] data = readLimited(in, maxBytes);
                     if (data == null) {
                         return PromptResult.error("response too large (limit " + maxBytes + " bytes)");
@@ -222,7 +333,7 @@ public final class PromptUrlFetcher {
                     return decodeUtf8(data);
                 }
             } catch (IOException ex) {
-                return PromptResult.error("download failed: " + ex.getMessage());
+                return PromptResult.error("download failed: " + sanitizeErrorText(ex.getMessage()));
             } finally {
                 if (connection != null) connection.disconnect();
             }

@@ -32,4 +32,10 @@ public record PromptSource(Kind kind, String target, String remainder) {
         if (base.isEmpty()) return remainder;
         return base + "\n\n" + remainder;
     }
+
+    /** Reference text safe to show in chat: URL userinfo/query are masked. */
+    public String displayTarget() {
+        if (kind == Kind.URL) return PromptUrlFetcher.maskForDisplay(target);
+        return "@" + target;
+    }
 }

@@ -37,6 +37,18 @@ class PromptSourceTest {
     }
 
     @Test
+    void displayTargetMasksUrlSecrets() {
+        PromptSource url = PromptSource.parse(
+            "@https://user:pass@example.com/prompt.md?token=secret extra");
+        assertNotNull(url);
+        assertEquals("https://example.com/prompt.md", url.displayTarget());
+
+        PromptSource local = PromptSource.parse("@oasis-lobby");
+        assertNotNull(local);
+        assertEquals("@oasis-lobby", local.displayTarget());
+    }
+
+    @Test
     void httpUrlIsParsedAsUrlSoPolicyCanRejectIt() {
         PromptSource source = PromptSource.parse("@http://example.com/x");
         assertNotNull(source);

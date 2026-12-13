@@ -52,11 +52,18 @@ public final class PromptResolver {
                 + " (put it in plugins/MinecraftHarness/prompts/)");
         }
         try {
-            long size = Files.size(file);
+            Path realDirectory = promptsDirectory.toRealPath();
+            Path realFile = file.toRealPath();
+            if (!realFile.startsWith(realDirectory)) {
+                return PromptResult.error("invalid prompt path (resolves outside the prompts directory)");
+            }
+            long size = Files.size(realFile);
             if (size > maxBytes) {
                 return PromptResult.error("prompt file too large (" + size + " > " + maxBytes + " bytes)");
             }
-            return PromptResult.ok(Files.readString(file, StandardCharsets.UTF_8));
+            String text = Files.readString(realFile, StandardCharsets.UTF_8);
+            String controlError = PromptText.validate(text);
+            return controlError == null ? PromptResult.ok(text) : PromptResult.error(controlError);
         } catch (IOException ex) {
             return PromptResult.error("cannot read prompt file: " + ex.getMessage());
         }
@@ -81,7 +88,15 @@ public final class PromptResolver {
     public List<String> listLocalPromptNames() {
         if (!Files.isDirectory(promptsDirectory)) return List.of();
         try (Stream<Path> files = Files.list(promptsDirectory)) {
+            Path realDirectory = promptsDirectory.toRealPath();
             return files.filter(Files::isRegularFile)
+                .filter(path -> {
+                    try {
+                        return path.toRealPath().startsWith(realDirectory);
+                    } catch (IOException ex) {
+                        return false;
+                    }
+                })
                 .map(path -> path.getFileName().toString())
                 .filter(name -> name.endsWith(LOCAL_SUFFIX))
                 .map(name -> name.substring(0, name.length() - LOCAL_SUFFIX.length()))

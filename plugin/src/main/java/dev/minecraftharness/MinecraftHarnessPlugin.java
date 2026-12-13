@@ -236,7 +236,7 @@ public final class MinecraftHarnessPlugin extends JavaPlugin implements Listener
             return;
         }
         UUID playerId = player.getUniqueId();
-        String label = source.kind() == PromptSource.Kind.URL ? source.target() : "@" + source.target();
+        String label = source.displayTarget();
         player.sendMessage(Component.text("⏳ Loading prompt from " + label + " ...", NamedTextColor.GRAY));
         Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
             PromptResult result = promptResolver.resolve(source);

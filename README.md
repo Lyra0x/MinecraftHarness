@@ -163,7 +163,9 @@ See `examples/prompts/oasis-lobby.md` for a complete example prompt.
 
 Downloads run asynchronously and then go through the normal prompt pipeline. If loading fails, the reason is shown in chat and nothing is built.
 
-**Security guards**: https only, 64 KB size cap, 10 s timeout, at most 3 redirects (each target re-validated), `text/*` content type only, UTF-8 decoding, and private / loopback / link-local / reserved IPs are rejected after DNS resolution (SSRF protection). Restrict hosts with `promptUrl.allowedHosts` in `plugins/MinecraftHarness/config.yml` (empty = any https host).
+**Security guards**: https only; 64 KB size cap (also applied to decompressed gzip bodies); 10 s timeout; at most 3 redirects with every target re-validated; `text/*` and `application/octet-stream` (and a missing Content-Type) accepted, but the body must be strict UTF-8 and may not contain control characters other than tab/CR/LF; private / loopback / link-local / documentation / reserved and NAT64-mapped IPs are rejected after DNS resolution (SSRF protection). Local `@name` files must resolve inside `plugins/MinecraftHarness/prompts/` even through symlinks. Restrict hosts with `promptUrl.allowedHosts` in `plugins/MinecraftHarness/config.yml` (empty = any https host).
+
+**Known limitation**: the DNS answer is checked before connecting, but `HttpURLConnection` resolves the host again when it connects, so validation and connection are not atomic (DNS-rebinding TOCTOU). Pinning the validated IP would break SNI/certificate hostname verification with the standard client, so it is not attempted. For strict deployments, set `promptUrl.allowedHosts` to the hosts you trust.
 
 ---
 
@@ -262,7 +264,9 @@ Downloads run asynchronously and then go through the normal prompt pipeline. If 
 
 ダウンロードは非同期で実行され、その後は通常のプロンプト経路に流れます。読み込みに失敗した場合は理由がチャットに表示され、建築は開始されません。
 
-**セキュリティ**: https のみ許可、64KB 上限、10秒タイムアウト、リダイレクト最大3回（各リダイレクト先を再検証）、`text/*` のみ・UTF-8 として読込、DNS 解決後のプライベート／ループバック／リンクローカル等の IP を拒否（SSRF対策）。許可ホストは `plugins/MinecraftHarness/config.yml` の `promptUrl.allowedHosts` で制限できます（空なら全 https ホスト）。
+**セキュリティ**: https のみ許可、64KB 上限（gzip は展開後サイズで判定）、10秒タイムアウト、リダイレクト最大3回（各リダイレクト先を再検証）、`text/*` と `application/octet-stream`（Content-Type 無しも可）を許可する代わりに本文は厳密 UTF-8 かつタブ・CR・LF 以外の制御文字を拒否、DNS 解決後のプライベート／ループバック／リンクローカル／ドキュメント用／予約／NAT64 マップ先 IP を拒否（SSRF対策）。ローカルの `@名前` は symlink 経由でも `plugins/MinecraftHarness/prompts/` 内に解決されることを確認。許可ホストは `plugins/MinecraftHarness/config.yml` の `promptUrl.allowedHosts` で制限できます（空なら全 https ホスト）。
+
+**既知の制限**: 接続前に DNS 解決結果を検査しますが、`HttpURLConnection` は接続時にホストを再解決するため、検証と接続はアトミックではありません（DNS リバインディングの TOCTOU）。検証済み IP への接続固定は SNI／証明書のホスト名検証を壊すため実装していません。厳格に運用する場合は `promptUrl.allowedHosts` で信頼ホストのみに制限してください。
 
 ---
 
