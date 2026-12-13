@@ -76,6 +76,7 @@ public final class TelemetryHud {
         Double cachePct = optNullableDouble(p, "cacheHitPct");
         String snippet = optStr(p, "reasoningSnippet", "");
         String activeTool = optStr(p, "activeTool", "");
+        String finishReason = optStr(p, "finishReason", "");
         boolean done = optBool(p, "done", false);
 
         String ttftTxt = ttftMs != null ? fmtMs(ttftMs) : fmtMs(elapsedMs);
@@ -106,6 +107,9 @@ public final class TelemetryHud {
         }
         if (rTok != null && rTok > 0) {
             sb.append(" | R:").append(rTok).append(" O:").append(oTok != null ? oTok : 0);
+        }
+        if (!finishReason.isBlank()) {
+            sb.append(" | ").append("length".equalsIgnoreCase(finishReason) ? "⚠ LENGTH" : finishReason);
         }
 
         bossBar.name(Component.text(sb.toString(), colorForText(phase)));

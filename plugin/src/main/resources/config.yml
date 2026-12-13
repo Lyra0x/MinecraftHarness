@@ -27,6 +27,8 @@ standalone:
   activeModel: cerebras/moonshotai-kimi-k3.1-pro-trial
   # Maximum tool-calling steps per prompt turn
   maxSteps: 12
+  # Maximum output tokens per model call (reasoning + tool arguments). Lower it if a provider rejects large values.
+  maxCompletionTokens: 65536
 
   # API keys can be set here directly, via /mh key <provider> <api-key>,
   # or via environment variables / .env file (e.g. CEREBRAS_API_KEY, OPENROUTER_API_KEY).

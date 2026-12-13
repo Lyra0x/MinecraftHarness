@@ -90,6 +90,7 @@ public final class StandaloneAgent {
         String reasoningContent,
         List<ToolCall> toolCalls,
         String errorText,
+        String finishReason,
         long ttftMs,
         Integer promptTokens,
         Integer cachedTokens,
@@ -146,6 +147,8 @@ public final class StandaloneAgent {
     private final AtomicInteger callCounter = new AtomicInteger(0);
     private final AtomicInteger queuedPrompts = new AtomicInteger(0);
     private final AtomicBoolean cancelRequested = new AtomicBoolean(false);
+    /** Provider-learned output token ceiling; -1 until a 400 forces a lower value. */
+    private volatile int learnedMaxCompletionTokens = -1;
 
     public StandaloneAgent(Plugin plugin, BiFunction<String, JsonObject, JsonObject> mainThreadAction) {
         this.plugin = plugin;
@@ -397,6 +400,8 @@ public final class StandaloneAgent {
 
         Set<String> sentChatReplies = new LinkedHashSet<>();
         boolean batchNeedsFinish = false;
+        boolean anyToolCall = false;
+        int corrections = 0;
         int maxSteps = Math.max(1, plugin.getConfig().getInt("standalone.maxSteps", 12));
 
         try {
@@ -424,6 +429,22 @@ public final class StandaloneAgent {
                     return;
                 }
 
+                if (AgentRetryPolicy.isTruncated(res.finishReason())) {
+                    if (corrections < AgentRetryPolicy.MAX_CORRECTIVE_RETRIES) {
+                        corrections++;
+                        plugin.getLogger().warning("[MinecraftHarness] LLM #" + callNo
+                            + " finish_reason=length (truncated); requesting a smaller tool call (retry "
+                            + corrections + "/" + AgentRetryPolicy.MAX_CORRECTIVE_RETRIES + ")");
+                        notifyChat(playerName, "↻ 応答がトークン上限で打ち切られたため、続きを再試行します ("
+                            + corrections + "/" + AgentRetryPolicy.MAX_CORRECTIVE_RETRIES + ")…", filmMode);
+                        history.add(ChatMsg.text("user", truncatedNudge()));
+                        continue;
+                    }
+                    notifyChat(playerName, "⚠ AI の応答がトークン上限で打ち切られ、再試行も失敗しました。"
+                        + "`standalone.maxCompletionTokens` を下げるか、指示を複数回に分けてください。", filmMode);
+                    return;
+                }
+
                 ChatMsg assistantMsg = ChatMsg.text("assistant", res.content().isEmpty() ? null : res.content());
                 if (!res.toolCalls().isEmpty()) {
                     assistantMsg.toolCalls = res.toolCalls();
@@ -431,12 +452,31 @@ public final class StandaloneAgent {
                 }
                 history.add(assistantMsg);
 
-                // Always write post-inference reply to chat (even when tool calls continue the turn)
-                sendReplyOnce(playerName, res.content(), filmMode, sentChatReplies, false);
-
                 if (res.toolCalls().isEmpty()) {
+                    if (AgentRetryPolicy.shouldCorrectMissingToolCall(anyToolCall, corrections)) {
+                        corrections++;
+                        plugin.getLogger().warning("[MinecraftHarness] LLM #" + callNo
+                            + " returned no tool call for \"" + truncate(prompt, 80) + "\"; correcting (retry "
+                            + corrections + "/" + AgentRetryPolicy.MAX_CORRECTIVE_RETRIES + ")");
+                        notifyChat(playerName, "↻ 建築ツールが呼ばれていないため、再試行します ("
+                            + corrections + "/" + AgentRetryPolicy.MAX_CORRECTIVE_RETRIES + ")…", filmMode);
+                        history.add(ChatMsg.text("user", noToolCallNudge()));
+                        continue;
+                    }
+                    if (!anyToolCall) {
+                        notifyChat(playerName, "⚠ AI が建築ツールを呼び出さずに終了しました（再試行 "
+                            + AgentRetryPolicy.MAX_CORRECTIVE_RETRIES + " 回）。指示を言い換えて再送するか、"
+                            + "別のモデルを試してください。", filmMode);
+                        return;
+                    }
+                    // A text-only final answer is fine once at least one tool call ran this turn.
+                    sendReplyOnce(playerName, res.content(), filmMode, sentChatReplies, false);
                     return;
                 }
+
+                anyToolCall = true;
+                // Always write post-inference reply to chat (even when tool calls continue the turn)
+                sendReplyOnce(playerName, res.content(), filmMode, sentChatReplies, false);
 
                 boolean allSucceeded = true;
                 boolean hasObservation = false;
@@ -557,6 +597,7 @@ public final class StandaloneAgent {
         boolean omitReasoningEffort = false;
         int[] retryDelays = { 400, 900, 1800 };
         int attempt = 0;
+        int tokenLimitRetries = 0;
 
         while (true) {
             StreamResult res = sendStreamingCompletion(
@@ -589,8 +630,43 @@ public final class StandaloneAgent {
                 }
                 continue;
             }
+            // Provider rejected the output budget: halve it and retry (persists for later calls too)
+            if ((res.status() == 400 || res.status() == 422)
+                && tokenLimitRetries < 3
+                && AgentRetryPolicy.isTokenLimitError(err)) {
+                int current = currentMaxCompletionTokens();
+                int reduced = AgentRetryPolicy.reducedCompletionBudget(current);
+                if (reduced < current) {
+                    learnedMaxCompletionTokens = reduced;
+                    tokenLimitRetries++;
+                    plugin.getLogger().warning("[MinecraftHarness] max_completion_tokens=" + current
+                        + " rejected by " + cfg.providerId() + "; retrying with " + reduced);
+                    continue;
+                }
+            }
             return res;
         }
+    }
+
+    private int currentMaxCompletionTokens() {
+        int configured = Math.max(AgentRetryPolicy.MIN_COMPLETION_TOKENS,
+            plugin.getConfig().getInt("standalone.maxCompletionTokens",
+                AgentRetryPolicy.DEFAULT_MAX_COMPLETION_TOKENS));
+        int learned = learnedMaxCompletionTokens;
+        return learned > 0 ? Math.min(configured, learned) : configured;
+    }
+
+    private static String noToolCallNudge() {
+        return "[PLUGIN CORRECTION] You ended the turn without calling any tool. Text alone is NOT a completed build.\n"
+            + "Do not explain or apologize. Call mc_build_batch NOW with coordMode=\"world\" and the actual ops for the requested build.\n"
+            + "Emit metadata (anchorId, coordMode, label, sortMode) before ops, use finish:false if more batches are needed, "
+            + "and only finish with a short reply after the ops are complete.";
+    }
+
+    private static String truncatedNudge() {
+        return "[PLUGIN CORRECTION] Your previous response was cut off by max_completion_tokens (finish_reason=length).\n"
+            + "Do not write a long explanation. Call mc_build_batch NOW with fewer/smaller ops so the tool call JSON fits.\n"
+            + "Keep each batch compact and continue with finish:false if more batches are needed.";
     }
 
     private StreamResult sendStreamingCompletion(
@@ -648,7 +724,7 @@ public final class StandaloneAgent {
         JsonObject streamOpts = new JsonObject();
         streamOpts.addProperty("include_usage", true);
         body.add("stream_options", streamOpts);
-        body.addProperty("max_completion_tokens", 16384);
+        body.addProperty("max_completion_tokens", currentMaxCompletionTokens());
 
         String lvl = thinkingLevel == null ? "low" : thinkingLevel.toLowerCase(Locale.ROOT).trim();
         if (!omitReasoningEffort) {
@@ -683,12 +759,13 @@ public final class StandaloneAgent {
             if (status >= 400) {
                 String errBody = new String(response.body().readAllBytes(), StandardCharsets.UTF_8);
                 emitHud(callNo, "ERROR", lvl, System.currentTimeMillis() - t0, null, null, null, null, null, null, null, "", "", "", playerName, true);
-                return new StreamResult(false, status, "", "", List.of(), errBody, -1, null, null, null, null, null);
+                return new StreamResult(false, status, "", "", List.of(), errBody, null, -1, null, null, null, null, null);
             }
 
             StringBuilder content = new StringBuilder();
             StringBuilder reasoning = new StringBuilder();
             StringBuilder reasoningFallback = new StringBuilder();
+            String finishReason = null;
             TreeMap<Integer, String[]> tcMap = new TreeMap<>(); // [id, name, args]
             Map<Integer, StreamingOpExtractor> extractors = new HashMap<>();
             Map<Integer, StringBuilder> pendingArgs = new HashMap<>();
@@ -736,6 +813,10 @@ public final class StandaloneAgent {
                     JsonArray choices = j.has("choices") && j.get("choices").isJsonArray() ? j.getAsJsonArray("choices") : null;
                     if (choices == null || choices.isEmpty()) continue;
                     JsonObject c0 = choices.get(0).getAsJsonObject();
+                    if (c0.has("finish_reason") && c0.get("finish_reason").isJsonPrimitive()
+                        && !c0.get("finish_reason").getAsString().isEmpty()) {
+                        finishReason = c0.get("finish_reason").getAsString();
+                    }
                     JsonObject delta = c0.has("delta") && c0.get("delta").isJsonObject() ? c0.getAsJsonObject("delta") : null;
                     if (delta == null) continue;
 
@@ -824,21 +905,29 @@ public final class StandaloneAgent {
             }
             Double cachePct = (promptTok != null && promptTok > 0 && cachedTok != null)
                 ? Math.round((cachedTok * 1000.0) / promptTok) / 10.0 : null;
-            emitHud(callNo, "DONE", lvl, doneNow - t0, ttftMs, tps, reasonTok, outTok, compTok, compTok == null ? finalEstTokens : null, cachePct, "", "", "", playerName, true);
-
             List<ToolCall> toolCalls = new ArrayList<>();
             for (String[] entry : tcMap.values()) {
                 toolCalls.add(new ToolCall(entry[0], entry[1], entry[2]));
             }
+            String finishLog = "LLM #" + callNo + " finish_reason="
+                + (finishReason == null ? "unknown" : finishReason)
+                + " toolCalls=" + toolCalls.size() + " completionTokens=" + compTok;
+            if (AgentRetryPolicy.isTruncated(finishReason)) {
+                plugin.getLogger().warning("[MinecraftHarness] " + finishLog + " (output truncated)");
+            } else {
+                plugin.getLogger().info("[MinecraftHarness] " + finishLog);
+            }
+            emitHud(callNo, "DONE", lvl, doneNow - t0, ttftMs, tps, reasonTok, outTok, compTok,
+                compTok == null ? finalEstTokens : null, cachePct, "", "", "", playerName, true, finishReason);
             return new StreamResult(
                 true, status, content.toString(),
                 reasoning.length() > 0 ? reasoning.toString() : reasoningFallback.toString(),
-                toolCalls, null, ttftMs, promptTok, cachedTok, reasonTok, outTok, compTok
+                toolCalls, null, finishReason, ttftMs, promptTok, cachedTok, reasonTok, outTok, compTok
             );
         } catch (IOException | InterruptedException ex) {
             if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
             emitHud(callNo, "ERROR", lvl, System.currentTimeMillis() - t0, null, null, null, null, null, null, null, "", "", "", playerName, true);
-            return new StreamResult(false, 0, "", "", List.of(), ex.getMessage(), -1, null, null, null, null, null);
+            return new StreamResult(false, 0, "", "", List.of(), ex.getMessage(), null, -1, null, null, null, null, null);
         }
     }
 
@@ -1048,6 +1137,16 @@ public final class StandaloneAgent {
         Integer rTok, Integer oTok, Integer compTok, Integer liveTok, Double cachePct,
         String rSnippet, String aSnippet, String activeTool, String playerName, boolean done
     ) {
+        emitHud(callNo, phase, effort, elapsedMs, ttftMs, tps, rTok, oTok, compTok, liveTok, cachePct,
+            rSnippet, aSnippet, activeTool, playerName, done, null);
+    }
+
+    private void emitHud(
+        int callNo, String phase, String effort, long elapsedMs, Long ttftMs, Double tps,
+        Integer rTok, Integer oTok, Integer compTok, Integer liveTok, Double cachePct,
+        String rSnippet, String aSnippet, String activeTool, String playerName, boolean done,
+        String finishReason
+    ) {
         JsonObject hud = new JsonObject();
         hud.addProperty("callNumber", callNo);
         hud.addProperty("phase", phase);
@@ -1066,6 +1165,7 @@ public final class StandaloneAgent {
         if (rSnippet != null && !rSnippet.isEmpty()) hud.addProperty("reasoningSnippet", rSnippet);
         if (aSnippet != null && !aSnippet.isEmpty()) hud.addProperty("answerSnippet", aSnippet);
         if (activeTool != null && !activeTool.isEmpty()) hud.addProperty("activeTool", activeTool);
+        if (finishReason != null && !finishReason.isBlank()) hud.addProperty("finishReason", finishReason);
         hud.addProperty("playerName", playerName);
         hud.addProperty("done", done);
         Bukkit.getScheduler().runTask(plugin, () -> mainThreadAction.apply("telemetry", hud));

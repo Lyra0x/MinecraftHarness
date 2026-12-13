@@ -49,6 +49,8 @@ Type one line in chat (`!<prompt>`) and watch AI design original builds, interio
 - An API key for Cerebras, OpenCode Go, OpenRouter, OpenDesign Go, Command Code, or any OpenAI Chat Completions-compatible model with tool calling
 
 > **Standalone Single-JAR Mode (No Node.js Required)**: You can download `MinecraftHarness-*.jar` directly from [GitHub Releases](https://github.com/ykundesu/MinecraftHarness/releases), drop it into your PaperMC / Purpur `plugins/` folder, start the server, and run `/mh key <cerebras|opencode-go|openrouter|opendesign|commandcode> <YOUR_API_KEY>` (or edit `plugins/MinecraftHarness/config.yml`). When no external Bridge is connected, the plugin's built-in Java AI agent handles prompts automatically! If you also run the Node.js Bridge (`.\restart-all.ps1`), the plugin automatically switches to OpenClaw Gateway + Live Telemetry Dashboard mode.
+>
+> **Standalone retry & token budget**: if the model ends a build request with text only before any tool call, or its response is cut off by the output token limit (`finish_reason=length`), MinecraftHarness does not show that text as the result; it adds a correction and retries up to 3 times. `standalone.maxCompletionTokens` (default `65536`) sets the per-call output budget, and if a provider rejects it the plugin halves it automatically. `finish_reason` is logged and shown in the HUD.
 
 ### 1. Configure your API key
 Copy `.env.example` to `.env` in the project root and set your key:
@@ -216,6 +218,8 @@ Downloads run asynchronously and then go through the normal prompt pipeline. If 
    /mh model
    ```
 3. そのままチャットで `!目の前に秘密基地作って` と話しかけるだけで動きます！（Node.js Bridge / OpenClaw が接続された場合は自動で Bridge モードへ切り替わります）
+
+> **再試行とトークン上限**: 建築依頼なのに tool call 無しのテキストだけで終わった場合や、出力トークン上限で応答が打ち切られた場合（`finish_reason=length`）、そのテキストは完了として表示せず、是正メッセージを追加して最大3回まで自動再試行します。1回あたりの出力上限は `standalone.maxCompletionTokens`（既定 `65536`）で変更でき、プロバイダが上限超過を返した場合は自動で半減して再試行します。`finish_reason` はサーバーログと HUD に表示されます。
 
 ### 3ステップ起動（Windows・OpenClaw / ダッシュボード込みフル構成）
 1. ルートの `.env.example` を `.env` にコピーし、`CEREBRAS_API_KEY=...` 等の API キーを記入
