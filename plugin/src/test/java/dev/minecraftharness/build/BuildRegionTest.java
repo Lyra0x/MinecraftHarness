@@ -72,4 +72,73 @@ class BuildRegionTest {
         assertEquals(-1, r.minX());
         assertEquals(4, r.sizeX());
     }
+
+    @Test
+    void circleContainsCenterBoundaryAndHeight() {
+        BuildRegion r = BuildRegion.cylinder(0, 64, 0, 5, 10);
+        assertTrue(r.isCircular());
+        assertEquals(0, r.centerX());
+        assertEquals(0, r.centerZ());
+        assertEquals(5, r.radius());
+        assertEquals(-5, r.minX());
+        assertEquals(5, r.maxX());
+        assertEquals(64, r.minY());
+        assertEquals(73, r.maxY());
+
+        assertTrue(r.contains(0, 64, 0));
+        assertTrue(r.contains(5, 64, 0));   // exactly radius
+        assertTrue(r.contains(-5, 69, 0));
+        assertTrue(r.contains(0, 69, 5));
+        assertTrue(r.contains(3, 64, 4));   // 3^2 + 4^2 == 25
+        assertFalse(r.contains(4, 64, 4));  // 32 > 25 (diagonal)
+        assertFalse(r.contains(6, 64, 0));  // radius + 1
+        assertFalse(r.contains(0, 63, 0));  // below ground
+        assertFalse(r.contains(0, 74, 0));  // above height
+        assertFalse(r.contains(5, 64, 5));  // bounding-box corner
+        assertEquals(BuildRegion.circleArea(5) * 10, r.volume());
+        assertTrue(r.describe().contains("radius=5"));
+    }
+
+    @Test
+    void circleAllowsRadius150Height80() {
+        BuildRegion r = BuildRegion.cylinder(-500, -60, -500, 150, 80);
+        assertEquals(-500, r.centerX());
+        assertEquals(-500, r.centerZ());
+        assertEquals(-650, r.minX());
+        assertEquals(-350, r.maxX());
+        assertEquals(-60, r.minY());
+        assertEquals(19, r.maxY());
+        assertEquals(-500, r.originX());
+        assertEquals(-500, r.originZ());
+
+        assertTrue(r.contains(-500, -60, -500));
+        assertTrue(r.contains(-350, 19, -500)); // exactly 150 east, top layer
+        assertFalse(r.contains(-349, 19, -500)); // 151 east
+        assertFalse(r.contains(-500, 20, -500)); // one above
+        assertTrue(r.contains(-500 + 106, -60, -500 + 106)); // 106^2 * 2 = 22472 <= 22500
+        assertFalse(r.contains(-500 + 107, -60, -500 + 107)); // 107^2 * 2 = 22898 > 22500
+    }
+
+    @Test
+    void rejectsInvalidCircleParameters() {
+        assertThrows(IllegalArgumentException.class, () -> BuildRegion.cylinder(0, 0, 0, 0, 1));
+        assertThrows(IllegalArgumentException.class,
+            () -> BuildRegion.cylinder(0, 0, 0, BuildRegion.MAX_RADIUS + 1, 1));
+        assertThrows(IllegalArgumentException.class, () -> BuildRegion.cylinder(0, 0, 0, 5, 0));
+        assertThrows(IllegalArgumentException.class,
+            () -> BuildRegion.cylinder(0, 0, 0, 5, BuildRegion.MAX_CIRCLE_HEIGHT + 1));
+        assertThrows(IllegalArgumentException.class,
+            () -> BuildRegion.cylinder(0, 0, 0, BuildRegion.MAX_RADIUS, BuildRegion.MAX_CIRCLE_HEIGHT));
+        assertThrows(IllegalArgumentException.class,
+            () -> BuildRegion.cylinder(Integer.MAX_VALUE, 0, 0, 1, 1));
+    }
+
+    @Test
+    void parseCircleReportsBadIntegers() {
+        assertThrows(IllegalArgumentException.class,
+            () -> BuildRegion.parseCircle("1", "2", "3", "x", "5"));
+        BuildRegion r = BuildRegion.parseCircle("-500", "-60", "-500", "150", "80");
+        assertTrue(r.isCircular());
+        assertEquals(150, r.radius());
+    }
 }

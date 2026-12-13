@@ -40,6 +40,8 @@ import java.util.function.Consumer;
 public final class BuildPacer {
 
     private static final int MAX_BLOCKS_PER_TICK = 900; // ~18,000 blocks/sec safety ceiling
+    /** Hard cap on placements accepted by one build session (protects snapshots/queue memory). */
+    public static final int MAX_SESSION_PLACEMENTS = 1_500_000;
     private static final int TURBO_BLOCKS_PER_TICK = 1200;
     private static final int MAX_GUARDED_FLUIDS = 50_000;
     private static final int MAX_SESSION_TRACKED_BLOCKS = 30_000;
@@ -75,6 +77,7 @@ public final class BuildPacer {
     private String buildRegionWorld;
     private BuildRegion buildRegion;
     private int regionDiscardedTotal = 0;
+    private int limitDiscardedTotal = 0;
     private Consumer<JsonObject> onBuildCompleteCallback;
 
     public BuildPacer(
@@ -113,6 +116,7 @@ public final class BuildPacer {
         this.buildRegionWorld = worldName;
         this.buildRegion = region;
         this.regionDiscardedTotal = 0;
+        this.limitDiscardedTotal = 0;
     }
 
     public void clearBuildRegion() {
@@ -134,6 +138,9 @@ public final class BuildPacer {
 
     public JsonObject enqueueBatch(JsonObject batchReq, String playerName) {
         BuildAnchor anchor = contextProvider.resolveAnchor(batchReq, playerName);
+        boolean startingBuild = !buildActive;
+        if (startingBuild) limitDiscardedTotal = 0;
+        int baselineEnqueued = startingBuild ? 0 : totalEnqueued;
         if (batchReq.has("label") && batchReq.get("label").isJsonPrimitive()) {
             activeLabel = batchReq.get("label").getAsString();
         }
@@ -157,8 +164,19 @@ public final class BuildPacer {
         }
         if (discardedOutOfRegion > 0) {
             regionDiscardedTotal += discardedOutOfRegion;
-            Bukkit.getLogger().info("[MinecraftHarness] buildat: discarded " + discardedOutOfRegion
+            Bukkit.getLogger().info("[MinecraftHarness] build region: discarded " + discardedOutOfRegion
                 + " block(s) outside " + buildRegion.describe() + " (total " + regionDiscardedTotal + ")");
+        }
+
+        int discardedByLimit = 0;
+        if ((long) baselineEnqueued + placements.size() > MAX_SESSION_PLACEMENTS) {
+            int allowed = Math.max(0, MAX_SESSION_PLACEMENTS - baselineEnqueued);
+            discardedByLimit = placements.size() - allowed;
+            placements = new ArrayList<>(placements.subList(0, allowed));
+            limitDiscardedTotal += discardedByLimit;
+            Bukkit.getLogger().warning("[MinecraftHarness] build limit: discarded " + discardedByLimit
+                + " block(s) because this build exceeded " + MAX_SESSION_PLACEMENTS
+                + " placements (total discarded " + limitDiscardedTotal + ")");
         }
 
         long now = System.currentTimeMillis();
@@ -239,6 +257,10 @@ public final class BuildPacer {
             resp.addProperty("discardedOutOfRegion", discardedOutOfRegion);
             resp.addProperty("discardedOutOfRegionTotal", regionDiscardedTotal);
         }
+        if (discardedByLimit > 0) {
+            resp.addProperty("discardedByLimit", discardedByLimit);
+        }
+        resp.addProperty("discardedByLimitTotal", limitDiscardedTotal);
         if (!expanded.warnings().isEmpty()) {
             var warnArr = new com.google.gson.JsonArray();
             for (String w : expanded.warnings()) warnArr.add(w);
@@ -584,8 +606,12 @@ public final class BuildPacer {
         buildAnchor = null;
 
         if (buildRegion != null && regionDiscardedTotal > 0) {
-            Bukkit.getLogger().warning("[MinecraftHarness] buildat: " + regionDiscardedTotal
+            Bukkit.getLogger().warning("[MinecraftHarness] build region: " + regionDiscardedTotal
                 + " block(s) were discarded because they fell outside " + buildRegion.describe());
+        }
+        if (limitDiscardedTotal > 0) {
+            Bukkit.getLogger().warning("[MinecraftHarness] build limit: " + limitDiscardedTotal
+                + " block(s) were discarded because the build exceeded " + MAX_SESSION_PLACEMENTS + " placements");
         }
 
         if (onBuildCompleteCallback != null) {
@@ -596,6 +622,9 @@ public final class BuildPacer {
             if (buildRegion != null) {
                 summary.addProperty("buildRegion", buildRegion.describe());
                 summary.addProperty("discardedOutOfRegion", regionDiscardedTotal);
+            }
+            if (limitDiscardedTotal > 0) {
+                summary.addProperty("discardedByLimit", limitDiscardedTotal);
             }
             onBuildCompleteCallback.accept(summary);
         }

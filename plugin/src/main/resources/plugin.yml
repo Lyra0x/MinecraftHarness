@@ -8,7 +8,7 @@ libraries:
 commands:
   mh:
     description: Control MinecraftHarness AI builder, telemetry HUD, film mode, camera rig, and undo/reset
-    usage: /mh <prompt|@<url|name>|model|key|undo|reset|shift|buildat|film|hud|cam|fx|speed|status|stop|reasoning>
+    usage: /mh <prompt|@<url|name>|model|key|undo|reset|shift|buildat|buildaround|film|hud|cam|fx|speed|status|stop|reasoning>
     permission: minecraftharness.use
 permissions:
   minecraftharness.use:

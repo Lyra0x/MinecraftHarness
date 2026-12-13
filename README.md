@@ -151,6 +151,7 @@ Minecraft chat is limited to 256 characters, so long prompts can be loaded inste
 ```text
 /mh @https://temp.ht1.top/abc123
 /mh buildat -500 -60 -500 64 36 64 @https://temp.ht1.top/abc123 Focus on interiors
+/mh buildaround -500 -60 -500 150 80 @https://temp.ht1.top/abc123
 !@https://temp.ht1.top/abc123
 ```
 
@@ -158,8 +159,9 @@ Minecraft chat is limited to 256 characters, so long prompts can be loaded inste
 ```text
 /mh @oasis-lobby
 /mh buildat -500 -60 -500 64 36 64 @oasis-lobby
+/mh buildaround -500 -60 -500 150 80 @oasis-lobby-radius150
 ```
-See `examples/prompts/oasis-lobby.md` for a complete example prompt.
+See `examples/prompts/oasis-lobby.md` (64×36×64 box) and `examples/prompts/oasis-lobby-radius150.md` (radius 150 city) for complete example prompts.
 
 Downloads run asynchronously and then go through the normal prompt pipeline. If loading fails, the reason is shown in chat and nothing is built.
 
@@ -178,6 +180,8 @@ Downloads run asynchronously and then go through the normal prompt pipeline. If 
 - `/mh undo` / `/mh reset` — Restore terrain & remove spawned entities cleanly
 - `/mh shift <du>` / `/mh shift <dr> <du> <df>` — Shift the most recent structure by an offset (e.g. `/mh shift -3` lowers it by 3 blocks)
 - `/mh buildat <x> <y> <z> <w> <h> <d> <prompt...>` — Build at an exact world region: `(x,y,z)` is the minimum corner and `w/h/d` are positive sizes along `+X/+Y/+Z` (inclusive: `x..x+w-1`, `y..y+h-1`, `z..z+d-1`). The plugin enforces the bounds and discards out-of-region blocks (count is logged). Sides ≤ 256, volume ≤ 1,000,000. Commands, command blocks, and datapacks are disabled while the region is active. buildat builds are undoable, shiftable, and appear in recent structures.
+- `/mh buildaround <cx> <y> <cz> <radius> <height> <prompt...>` — Build inside a horizontal cylinder: `(cx,cz)` is the center, `y` is the lowest layer, `radius` is the horizontal radius, `height` counts layers upward. A block is allowed only when `(x-cx)^2 + (z-cz)^2 <= radius^2` and `y <= Y <= y+height-1`; the circular test is enforced (`radius` ≤ 150, `height` ≤ 128, circular volume ≤ 6,000,000). Out-of-circle blocks are discarded and counted. Same command/datapack restrictions, undo, shift and recent-structure behavior as buildat.
+- Safe guards for very large builds: each tool batch is capped at 500,000 expanded placements and a build session at 1,500,000 placements; excess placements are skipped, counted and reported in the batch response.
 - `/mh film on|off` — Clean recording mode (hides BossBar/ActionBar HUD, chat echoes, and command feedback)
 - `/mh cam orbit [radius] [height] [speed]` | `/mh cam dolly` | `/mh cam off` — Smooth cinematic camera rig
 - `/mh hud on|off` | `/mh hud reasoning on|off` — Toggle in-game AI Telemetry BossBar & live reasoning ActionBar
@@ -238,6 +242,8 @@ Downloads run asynchronously and then go through the normal prompt pipeline. If 
   - `/mh undo` — 直前の建築・エンティティをきれいに元に戻す
   - `/mh shift -3` — 直前の建築を丸ごと下へ 3 ブロック移動（`/mh shift <右> <上> <前>`）
   - `/mh buildat <x> <y> <z> <w> <h> <d> <指示...>` — 範囲を座標で固定して建築。`(x,y,z)` が最小コーナー、`w/h/d` は `+X/+Y/+Z` 方向の正のサイズ（両端含む: `x..x+w-1`, `y..y+h-1`, `z..z+d-1`）。範囲外ブロックはプラグインが破棄し、件数をログに残します。各辺 256・体積 1,000,000 ブロックまで。実行中はコマンド／コマンドブロック／データパックを無効化。undo・shift・直近構造の対象になります
+  - `/mh buildaround <cx> <y> <cz> <半径> <高さ> <指示...>` — 中心と半径で円柱状の範囲を指定して建築。`(cx,cz)` が水平中心、`y` が最下層、`半径` が水平半径、`高さ` は上方向のブロック数。`(x-cx)^2 + (z-cz)^2 <= 半径^2` かつ `y <= Y <= y+高さ-1` のブロックだけ許可され、円形判定はプラグインが強制します（半径 ≤ 150、高さ ≤ 128、円柱体積 ≤ 6,000,000）。範囲外は破棄・件数記録。buildat と同じくコマンド等の無効化、undo・shift・直近構造の対象です
+  - 巨大建築の安全弁: 1ツールバッチあたり 500,000 配置、1ビルドセッションあたり 1,500,000 配置で打ち切り、超過分は件数として応答に含まれます
   - `/mh @<URL|名前>` / `!@<URL|名前>` — 長文プロンプトを読み込み（下記参照）
   - `!new` — 会話履歴をリセットして新しい話題に切り替える
   - `/mh reasoning <off|low|medium|high>` — AI の思考量（`reasoning_effort`）を変更
@@ -253,14 +259,16 @@ Downloads run asynchronously and then go through the normal prompt pipeline. If 
   ```text
   /mh @https://temp.ht1.top/abc123
   /mh buildat -500 -60 -500 64 36 64 @https://temp.ht1.top/abc123 内装を重点的に
+  /mh buildaround -500 -60 -500 150 80 @https://temp.ht1.top/abc123
   !@https://temp.ht1.top/abc123
   ```
 - **ローカルファイルから**: `@<名前>` で `plugins/MinecraftHarness/prompts/<名前>.md` を読み込みます（末尾の `.md` は省略可）。
   ```text
   /mh @oasis-lobby
   /mh buildat -500 -60 -500 64 36 64 @oasis-lobby
+  /mh buildaround -500 -60 -500 150 80 @oasis-lobby-radius150
   ```
-  例: `examples/prompts/oasis-lobby.md`
+  例: `examples/prompts/oasis-lobby.md`（64×36×64 矩形版）、`examples/prompts/oasis-lobby-radius150.md`（半径150の都市版）
 
 ダウンロードは非同期で実行され、その後は通常のプロンプト経路に流れます。読み込みに失敗した場合は理由がチャットに表示され、建築は開始されません。
 

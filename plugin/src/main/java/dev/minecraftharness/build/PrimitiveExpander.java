@@ -58,6 +58,14 @@ public final class PrimitiveExpander {
 
     private static final int MAX_MOVE_VOLUME = 100_000;
     private static final int MAX_BLOCKDATA_CACHE = 4096;
+    /**
+     * Safety cap for one expanded batch. A circular build can legally span millions of cells,
+     * but no single tool call should be able to queue them all; the AI is asked to split work.
+     */
+    private static final int MAX_PLACEMENTS_PER_BATCH = 500_000;
+    private static final String EXPANSION_LIMIT_WARNING =
+        "Batch expansion hit the safety cap of " + MAX_PLACEMENTS_PER_BATCH
+            + " blocks; remaining placements were skipped. Split the work into smaller ops.";
 
     private static final Pattern FACING_TOKEN = Pattern.compile(
         "(facing=)(front|back|left|right|up|down|away|toward|camera)",
@@ -106,7 +114,7 @@ public final class PrimitiveExpander {
             switch (type) {
                 case "box" -> seq = expandBox(op, anchor, world, isWorld, false, targetOut, warnings, seq);
                 case "hollow_box" -> seq = expandBox(op, anchor, world, isWorld, true, targetOut, warnings, seq);
-                case "clear" -> seq = expandClear(op, anchor, world, isWorld, targetOut, seq);
+                case "clear" -> seq = expandClear(op, anchor, world, isWorld, targetOut, warnings, seq);
                 case "pillar" -> seq = expandPillar(op, anchor, world, isWorld, targetOut, warnings, seq);
                 case "cylinder" -> seq = expandCylinder(op, anchor, world, isWorld, targetOut, warnings, seq);
                 case "dome" -> seq = expandDome(op, anchor, world, isWorld, targetOut, warnings, seq);
@@ -123,7 +131,7 @@ public final class PrimitiveExpander {
             }
 
             if (hasRepeat || hasMirror) {
-                seq = applyModifiersAndMerge(op, anchor, world, isWorld, targetOut, dedup, seq);
+                seq = applyModifiersAndMerge(op, anchor, world, isWorld, targetOut, dedup, warnings, seq);
             }
         }
 
@@ -140,13 +148,19 @@ public final class PrimitiveExpander {
 
     private int applyModifiersAndMerge(
         JsonObject op, BuildAnchor anchor, World world, boolean isWorld,
-        Map<Long, BlockPlacement> opOut, Map<Long, BlockPlacement> dedup, int seq
+        Map<Long, BlockPlacement> opOut, Map<Long, BlockPlacement> dedup,
+        List<String> warnings, int seq
     ) {
         List<BlockPlacement> working = new ArrayList<>(opOut.values());
 
         if (op.has("repeat") && op.get("repeat").isJsonObject()) {
             JsonObject rep = op.getAsJsonObject("repeat");
             int count = Math.max(1, Math.min(64, optInt(rep, "count", 1)));
+            if ((long) working.size() * count > MAX_PLACEMENTS_PER_BATCH) {
+                warnings.add("repeat count " + count + " would create " + ((long) working.size() * count)
+                    + " blocks; " + EXPANSION_LIMIT_WARNING);
+                count = (int) Math.max(1, MAX_PLACEMENTS_PER_BATCH / Math.max(1, working.size()));
+            }
             int dr = 0, du = 0, df = 0;
             if (rep.has("offset") && rep.get("offset").isJsonArray()) {
                 int[] off = parseArr3(rep.getAsJsonArray("offset"));
@@ -490,6 +504,16 @@ public final class PrimitiveExpander {
         int f0 = Math.min(a[2], b[2]), f1 = Math.max(a[2], b[2]);
 
         int thick = Math.max(1, optInt(op, "thickness", 1));
+        long wr = (long) r1 - r0 + 1;
+        long hu = (long) u1 - u0 + 1;
+        long df = (long) f1 - f0 + 1;
+        long fullVolume = wr * hu * df;
+        long effectiveVolume = (hollow && thick == 1)
+            ? (wr * hu * 2 + wr * df * 2 + hu * df * 2)
+            : fullVolume;
+        if (exceedsBatchCap(effectiveVolume, warnings, (hollow ? "hollow_box" : "box"))) {
+            return seq;
+        }
         List<PaletteEntry> mainPal = parsePalette(op, "material", "palette", "stone_bricks", warnings);
         List<PaletteEntry> wallPal = op.has("wallMaterial") ? parseSinglePalette(op.get("wallMaterial"), warnings) : mainPal;
         List<PaletteEntry> floorPal = op.has("floorMaterial") ? parseSinglePalette(op.get("floorMaterial"), warnings) : mainPal;
@@ -514,13 +538,17 @@ public final class PrimitiveExpander {
 
     private int expandClear(
         JsonObject op, BuildAnchor anchor, World world, boolean isWorld,
-        Map<Long, BlockPlacement> out, int seq
+        Map<Long, BlockPlacement> out, List<String> warnings, int seq
     ) {
         int[] a = vec3(op, "from", new int[]{0, 0, 0});
         int[] b = vec3(op, "to", a);
         int r0 = Math.min(a[0], b[0]), r1 = Math.max(a[0], b[0]);
         int u0 = Math.min(a[1], b[1]), u1 = Math.max(a[1], b[1]);
         int f0 = Math.min(a[2], b[2]), f1 = Math.max(a[2], b[2]);
+        if (exceedsBatchCap(((long) r1 - r0 + 1) * ((long) u1 - u0 + 1) * ((long) f1 - f0 + 1),
+            warnings, "clear")) {
+            return seq;
+        }
         BlockData air = Material.AIR.createBlockData();
 
         for (int u = u0; u <= u1; u++) {
@@ -574,6 +602,9 @@ public final class PrimitiveExpander {
         int ir = (int) Math.ceil(radius);
         double rSqMax = (radius + 0.35) * (radius + 0.35);
         double rSqMin = Math.max(0.0, (radius - 0.9) * (radius - 0.9));
+        if (exceedsBatchCap((long) Math.ceil(Math.PI * radius * radius * height), warnings, "cylinder")) {
+            return seq;
+        }
 
         for (int h = 0; h < height; h++) {
             for (int a = -ir; a <= ir; a++) {
@@ -611,6 +642,11 @@ public final class PrimitiveExpander {
         int uMax = "lower".equals(half) ? 0 : ir;
         double rSqMax = (radius + 0.4) * (radius + 0.4);
         double rSqMin = Math.max(0.0, (radius - 1.05) * (radius - 1.05));
+        long domeVolume = (long) Math.ceil((4.0 / 3.0) * Math.PI * radius * radius * radius
+            * ("both".equals(half) ? 1.0 : 0.5));
+        if (exceedsBatchCap(domeVolume, warnings, "dome")) {
+            return seq;
+        }
 
         for (int du = uMin; du <= uMax; du++) {
             for (int dr = -ir; dr <= ir; dr++) {
@@ -637,6 +673,9 @@ public final class PrimitiveExpander {
 
         double span = Math.max(1.0, Math.hypot(b[0] - a[0], b[2] - a[2]));
         int steps = (int) Math.ceil(span * 2.5);
+        if (exceedsBatchCap((long) (steps + 1) * thickness, warnings, "arch")) {
+            return seq;
+        }
         int baseU = Math.min(a[1], b[1]);
 
         for (int i = 0; i <= steps; i++) {
@@ -670,6 +709,9 @@ public final class PrimitiveExpander {
         int du = b[1] - a[1];
         int df = b[2] - a[2];
         int steps = Math.max(1, Math.max(Math.abs(dr), Math.max(Math.abs(du), Math.abs(df))));
+        if (exceedsBatchCap((long) (steps + 1) * width * 3L, warnings, "stairs_run")) {
+            return seq;
+        }
 
         int perpR = Math.abs(df) >= Math.abs(dr) ? 1 : 0;
         int perpF = perpR == 1 ? 0 : 1;
@@ -774,6 +816,9 @@ public final class PrimitiveExpander {
         List<PaletteEntry> pal = parsePalette(op, "material", "palette", "polished_deepslate_slab", warnings);
 
         int steps = Math.max(16, (int) Math.round(height * 4.5));
+        if (exceedsBatchCap((long) (steps + 1) * width, warnings, "spiral")) {
+            return seq;
+        }
         for (int i = 0; i <= steps; i++) {
             double t = (double) i / steps;
             double angle = t * turns * Math.PI * 2.0;
@@ -802,6 +847,11 @@ public final class PrimitiveExpander {
         int ir = (int) Math.ceil(radius);
         double rMaxSq = (radius + 0.4) * (radius + 0.4);
         double rMinSq = inner * inner;
+        long ringVolume = (long) Math.ceil(Math.PI * Math.max(0.0,
+            (radius + 0.5) * (radius + 0.5) - inner * inner) * thickness);
+        if (exceedsBatchCap(ringVolume, warnings, "ring")) {
+            return seq;
+        }
 
         for (int h = 0; h < thickness; h++) {
             for (int a = -ir; a <= ir; a++) {
@@ -836,6 +886,10 @@ public final class PrimitiveExpander {
         int r0 = Math.min(a[0], b[0]), r1 = Math.max(a[0], b[0]);
         int u0 = Math.min(a[1], b[1]), u1 = Math.max(a[1], b[1]);
         int f0 = Math.min(a[2], b[2]), f1 = Math.max(a[2], b[2]);
+        if (exceedsBatchCap(((long) r1 - r0 + 1) * ((long) u1 - u0 + 1) * ((long) f1 - f0 + 1),
+            warnings, "scatter")) {
+            return seq;
+        }
 
         for (int u = u0; u <= u1; u++) {
             for (int r = r0; r <= r1; r++) {
@@ -866,6 +920,15 @@ public final class PrimitiveExpander {
         }
         int[] at = vec3(op, "at", new int[]{0, 0, 0});
         JsonArray rows = op.getAsJsonArray("rows");
+        long patternCells = 0;
+        for (JsonElement row : rows) {
+            if (row.isJsonPrimitive() && row.getAsJsonPrimitive().isString()) {
+                patternCells += row.getAsString().length();
+            }
+        }
+        if (exceedsBatchCap(patternCells, warnings, "pattern")) {
+            return seq;
+        }
         Map<Character, List<PaletteEntry>> key = new HashMap<>();
         for (var e : op.getAsJsonObject("key").entrySet()) {
             if (e.getKey().length() != 1) continue;
@@ -897,6 +960,12 @@ public final class PrimitiveExpander {
         Map<Long, BlockPlacement> out, List<String> warnings, int seq
     ) {
         List<PaletteEntry> defaultPal = parsePalette(op, "material", "palette", "stone", warnings);
+        long explicit = 0;
+        if (op.has("positions") && op.get("positions").isJsonArray()) explicit += op.getAsJsonArray("positions").size();
+        if (op.has("items") && op.get("items").isJsonArray()) explicit += op.getAsJsonArray("items").size();
+        if (exceedsBatchCap(explicit, warnings, "blocks")) {
+            return seq;
+        }
         if (op.has("positions") && op.get("positions").isJsonArray()) {
             for (JsonElement pEl : op.getAsJsonArray("positions")) {
                 if (!pEl.isJsonArray()) continue;
@@ -965,6 +1034,10 @@ public final class PrimitiveExpander {
         World world, BuildAnchor anchor, boolean isWorld, int r, int u, int f,
         List<PaletteEntry> palette, Map<Long, BlockPlacement> out, List<String> warnings, int seq
     ) {
+        if (out.size() >= MAX_PLACEMENTS_PER_BATCH) {
+            if (!warnings.contains(EXPANSION_LIMIT_WARNING)) warnings.add(EXPANSION_LIMIT_WARNING);
+            return seq;
+        }
         int wx = isWorld ? r : anchor.worldX(r, f);
         int wy = isWorld ? u : anchor.worldY(u);
         int wz = isWorld ? f : anchor.worldZ(r, f);
@@ -983,6 +1056,13 @@ public final class PrimitiveExpander {
         return true;
     }
 
+    /** True when an op would expand past the per-batch safety cap; records a warning and skips it. */
+    private static boolean exceedsBatchCap(long volume, List<String> warnings, String op) {
+        if (volume <= MAX_PLACEMENTS_PER_BATCH) return false;
+        warnings.add(op + " expansion would create up to " + volume + " blocks; " + EXPANSION_LIMIT_WARNING);
+        return true;
+    }
+
     private static long packKey(int x, int y, int z) {
         return (((long) (x & 0x3FFFFFF)) << 38) | (((long) (z & 0x3FFFFFF)) << 12) | (y & 0xFFFL);
     }
@@ -991,6 +1071,7 @@ public final class PrimitiveExpander {
         World world, int x, int y, int z, BlockData data, boolean applyPhysics,
         Map<Long, BlockPlacement> out, int seq
     ) {
+        if (out.size() >= MAX_PLACEMENTS_PER_BATCH) return seq;
         long key = packKey(x, y, z);
         out.put(key, new BlockPlacement(world, x, y, z, data, applyPhysics, seq));
         return seq + 1;

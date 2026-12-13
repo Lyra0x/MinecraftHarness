@@ -275,10 +275,10 @@ public final class MinecraftHarnessPlugin extends JavaPlugin implements Listener
         String effectivePrompt = prompt;
 
         if (region != null) {
-            // Anchor at the requested min corner, keeping the player's facing for local basis.
+            // Anchor at the region origin (box min corner, or circle center) and keep facing.
             anchor = new BuildAnchor(
                 anchor.worldName(),
-                region.minX(), region.minY(), region.minZ(),
+                region.originX(), region.minY(), region.originZ(),
                 anchor.cardinal(),
                 anchor.playerX(), anchor.playerY(), anchor.playerZ(),
                 anchor.yaw(), anchor.pitch()
@@ -286,7 +286,7 @@ public final class MinecraftHarnessPlugin extends JavaPlugin implements Listener
             contextProvider.setActiveAnchor(anchor);
             commandWirer.resetCoreSlots();
             buildPacer.setBuildRegion(anchor.worldName(), region);
-            effectivePrompt = prompt + "\n\n" + buildatInstructions(region, anchor.worldName());
+            effectivePrompt = prompt + "\n\n" + regionInstructions(region, anchor.worldName());
         } else {
             buildPacer.clearBuildRegion();
         }
@@ -298,7 +298,7 @@ public final class MinecraftHarnessPlugin extends JavaPlugin implements Listener
             player.sendMessage(Component.text("⚡ " + runtimeLbl + " (" + reasoningMode + "): ", NamedTextColor.AQUA)
                 .append(Component.text(shown, NamedTextColor.WHITE)));
             if (region != null) {
-                player.sendMessage(Component.text("▣ buildat region: " + region.describe()
+                player.sendMessage(Component.text("▣ build region: " + region.describe()
                     + " — out-of-region blocks will be discarded", NamedTextColor.GOLD));
             }
         }
@@ -313,12 +313,18 @@ public final class MinecraftHarnessPlugin extends JavaPlugin implements Listener
             if (region != null) {
                 JsonObject reg = new JsonObject();
                 reg.addProperty("world", anchor.worldName());
+                reg.addProperty("shape", region.isCircular() ? "cylinder" : "box");
                 reg.addProperty("minX", region.minX());
                 reg.addProperty("minY", region.minY());
                 reg.addProperty("minZ", region.minZ());
                 reg.addProperty("sizeX", region.sizeX());
                 reg.addProperty("sizeY", region.sizeY());
                 reg.addProperty("sizeZ", region.sizeZ());
+                if (region.isCircular()) {
+                    reg.addProperty("centerX", region.centerX());
+                    reg.addProperty("centerZ", region.centerZ());
+                    reg.addProperty("radius", region.radius());
+                }
                 payload.add("buildRegion", reg);
             }
             wsServer.broadcastEvent("player_prompt", payload);
@@ -327,19 +333,41 @@ public final class MinecraftHarnessPlugin extends JavaPlugin implements Listener
         }
     }
 
-    private static String buildatInstructions(BuildRegion region, String worldName) {
-        return "[BUILDAT — PLUGIN-ENFORCED BUILD REGION]\n"
-            + "The player fixed an exact build volume in world \"" + worldName + "\".\n"
-            + "- Region (inclusive): " + region.describe() + "\n"
-            + "- min corner: (" + region.minX() + ", " + region.minY() + ", " + region.minZ() + ")\n"
-            + "- max corner: (" + region.maxX() + ", " + region.maxY() + ", " + region.maxZ() + ")\n"
-            + "- width w=" + region.sizeX() + " along +X, height h=" + region.sizeY() + " along +Y, depth d=" + region.sizeZ() + " along +Z.\n"
-            + "Rules for this turn:\n"
-            + "1. Use mc_build_batch with coordMode=\"world\" and ABSOLUTE world coordinates for every op.\n"
-            + "2. Every placed block must be inside the inclusive region above. The plugin silently discards any block outside it (and counts it).\n"
-            + "3. Do NOT use mc_exec_commands, mc_place_command_chain, mc_function_pack, commands, command blocks, or datapacks — they are disabled during buildat.\n"
-            + "4. Do not clear, move, or copy blocks from outside the region into it; source reads outside the region are not allowed by this rule.\n"
-            + "5. Build the requested structure filling the region sensibly; finish with finish=true and a short reply.";
+    private static String regionInstructions(BuildRegion region, String worldName) {
+        StringBuilder text = new StringBuilder();
+        if (region.isCircular()) {
+            text.append("[BUILDAROUND — PLUGIN-ENFORCED CIRCULAR BUILD REGION]\n")
+                .append("The player fixed a circular build volume in world \"").append(worldName).append("\".\n")
+                .append("- Horizontal center: (").append(region.centerX()).append(", ").append(region.centerZ()).append(")\n")
+                .append("- Ground y: ").append(region.minY()).append(", height: ").append(region.sizeY())
+                .append(" blocks upward (y=").append(region.minY()).append("..").append(region.maxY()).append(", inclusive)\n")
+                .append("- Radius: ").append(region.radius()).append(" blocks\n")
+                .append("- Every block must satisfy (x - ").append(region.centerX()).append(")^2 + (z - ")
+                .append(region.centerZ()).append(")^2 <= ").append(region.radius()).append("^2 and y between ")
+                .append(region.minY()).append(" and ").append(region.maxY()).append(".\n")
+                .append("- Bounding box (for reference only, the circular test is enforced): x=")
+                .append(region.minX()).append("..").append(region.maxX()).append(", y=")
+                .append(region.minY()).append("..").append(region.maxY()).append(", z=")
+                .append(region.minZ()).append("..").append(region.maxZ()).append(".\n");
+        } else {
+            text.append("[BUILDAT — PLUGIN-ENFORCED BUILD REGION]\n")
+                .append("The player fixed an exact build volume in world \"").append(worldName).append("\".\n")
+                .append("- Region (inclusive): ").append(region.describe()).append("\n")
+                .append("- min corner: (").append(region.minX()).append(", ").append(region.minY()).append(", ")
+                .append(region.minZ()).append(")\n")
+                .append("- max corner: (").append(region.maxX()).append(", ").append(region.maxY()).append(", ")
+                .append(region.maxZ()).append(")\n")
+                .append("- width w=").append(region.sizeX()).append(" along +X, height h=").append(region.sizeY())
+                .append(" along +Y, depth d=").append(region.sizeZ()).append(" along +Z.\n");
+        }
+        return text
+            .append("Rules for this turn:\n")
+            .append("1. Use mc_build_batch with coordMode=\"world\" and ABSOLUTE world coordinates for every op.\n")
+            .append("2. Every placed block must be inside the region above. The plugin silently discards any block outside it (and counts it).\n")
+            .append("3. Do NOT use mc_exec_commands, mc_place_command_chain, mc_function_pack, commands, command blocks, or datapacks — they are disabled during a fixed build region.\n")
+            .append("4. Do not clear, move, or copy blocks from outside the region into it; source reads outside the region are not allowed by this rule.\n")
+            .append("5. Build the requested structure filling the region sensibly; finish with finish=true and a short reply.")
+            .toString();
     }
 
     private void setReasoningMode(String level) {
@@ -538,7 +566,7 @@ public final class MinecraftHarnessPlugin extends JavaPlugin implements Listener
     private JsonObject buildatCommandBlocked(String channel) {
         JsonObject err = new JsonObject();
         err.addProperty("ok", false);
-        err.addProperty("error", "buildat is active: " + channel
+        err.addProperty("error", "A fixed build region is active: " + channel
             + " is disabled so nothing can write outside " + buildPacer.getBuildRegion().describe());
         return err;
     }
@@ -1026,6 +1054,39 @@ public final class MinecraftHarnessPlugin extends JavaPlugin implements Listener
                 }
                 resolvePromptAndDispatch(p, buildatPrompt, region);
             }
+            case "buildaround" -> {
+                if (!(sender instanceof Player p)) {
+                    sender.sendMessage("Only players can run /mh buildaround.");
+                    return true;
+                }
+                if (args.length < 7) {
+                    sender.sendMessage("§bUsage: §f/mh buildaround <cx> <y> <cz> <radius> <height> <prompt...>");
+                    sender.sendMessage("§7(cx,cz) = horizontal center, y = lowest layer, radius = horizontal radius, height = layers upward.");
+                    sender.sendMessage("§7Limits: radius <= " + BuildRegion.MAX_RADIUS + ", height <= " + BuildRegion.MAX_CIRCLE_HEIGHT
+                        + ", circular volume <= " + BuildRegion.MAX_CIRCLE_VOLUME + " blocks.");
+                    return true;
+                }
+                BuildRegion region;
+                try {
+                    region = BuildRegion.parseCircle(args[1], args[2], args[3], args[4], args[5]);
+                } catch (IllegalArgumentException ex) {
+                    sender.sendMessage("§cInvalid buildaround region: " + ex.getMessage());
+                    sender.sendMessage("§bUsage: §f/mh buildaround <cx> <y> <cz> <radius> <height> <prompt...>");
+                    return true;
+                }
+                World world = p.getWorld();
+                if (region.maxY() < world.getMinHeight() || region.minY() >= world.getMaxHeight()) {
+                    sender.sendMessage("§cRegion is outside this world's height range ("
+                        + world.getMinHeight() + ".." + (world.getMaxHeight() - 1) + ").");
+                    return true;
+                }
+                String buildaroundPrompt = String.join(" ", java.util.Arrays.copyOfRange(args, 6, args.length)).trim();
+                if (buildaroundPrompt.isEmpty()) {
+                    sender.sendMessage("§bUsage: §f/mh buildaround <cx> <y> <cz> <radius> <height> <prompt...>");
+                    return true;
+                }
+                resolvePromptAndDispatch(p, buildaroundPrompt, region);
+            }
             case "shift" -> {
                 if (args.length < 2) {
                     sender.sendMessage("§bUsage: §f/mh shift <du> §7or §f/mh shift <dr> <du> <df>");
@@ -1090,10 +1151,13 @@ public final class MinecraftHarnessPlugin extends JavaPlugin implements Listener
             if (args[0].startsWith("@")) {
                 return promptNameSuggestions(args[0]);
             }
-            return List.of("model", "key", "undo", "reset", "shift", "buildat", "film", "hud", "cam", "fx", "speed", "reasoning", "effort", "session", "history", "new", "stop", "status");
+            return List.of("model", "key", "undo", "reset", "shift", "buildat", "buildaround", "film", "hud", "cam", "fx", "speed", "reasoning", "effort", "session", "history", "new", "stop", "status");
         }
         if (args.length == 8 && "buildat".equalsIgnoreCase(args[0])) {
             return promptNameSuggestions(args[7]);
+        }
+        if (args.length == 7 && "buildaround".equalsIgnoreCase(args[0])) {
+            return promptNameSuggestions(args[6]);
         }
         if (args.length == 2) {
             return switch (args[0].toLowerCase(Locale.ROOT)) {
